@@ -1,0 +1,441 @@
+"""Главное окно, трей, уведомления."""
+from __future__ import annotations
+
+import os
+import time
+
+from PyQt6.QtCore import QFileInfo, Qt, QTimer
+from PyQt6.QtWidgets import (QScrollArea, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
+                             QMenu, QMessageBox, QPushButton, QStackedWidget, QSystemTrayIcon,
+                             QVBoxLayout, QWidget)
+
+from .. import i18n
+from ..config import data_dir
+from ..i18n import tr
+from . import icons
+from . import pick_dialog as dlg
+from .monitor_page import MonitorPage
+from .mouse_page import MousePage
+from .pages import ExclusionsPage, GamesPage, HomePage, SettingsPage, _label
+from . import backdrop
+from .aurora import AuroraRoot, title_color
+from .theme import stylesheet
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, ctl, power):
+        super().__init__()
+        self.ctl = ctl
+        self.power = power
+        self.store = ctl.store
+        self.setWindowTitle("PlayBoosted")
+        self.setWindowIcon(icons.app_icon())
+        self.resize(1080, 720)
+        self.setMinimumSize(860, 560)
+        self.setAcceptDrops(True)
+        self._quitting = False
+        self._asking = False
+        self._toast_label: QLabel | None = None
+        self._last_tray = None
+        self._mode_actions: dict = {}
+
+        if backdrop.supported():
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)   # без этого Mica не видно
+        self._popups = backdrop.PopupGlass(self, lambda: self.store.settings.theme == "dark",
+                                           lambda: self.store.settings.backdrop)
+        QApplication.instance().installEventFilter(self._popups)   # выпадающие списки и меню тоже полупрозрачные
+        self._build_ui()
+        ctl.toast.connect(self.toast)
+
+        self.tray = None
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self._make_tray()
+
+        self.apply_theme(self.store.settings.theme)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1000)
+        QTimer.singleShot(0, self.refresh)
+        from .hotkey import GlobalHotkey
+        self._hotkey = GlobalHotkey()
+        self._hotkey.pressed.connect(lambda: self.home.overlay_cb.toggle())
+        self._hotkey.start()
+        self._overlay = None
+        self._ov_sensors = None
+        self._fps = None
+
+    # ------------------------------------------------------------ построение интерфейса
+    def _build_ui(self, index: int = 0):
+        ctl = self.ctl
+        self._toast_label = None
+        root = AuroraRoot()
+        root.setObjectName("root")
+        self.root = root
+        self.setCentralWidget(root)       # старый корневой виджет Qt удалит сам
+        h = QHBoxLayout(root)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
+
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(236)
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(18, 22, 18, 18)
+        sv.setSpacing(6)
+        logo_row = QHBoxLayout()
+        lg = QLabel()
+        lg.setPixmap(icons.app_icon().pixmap(44, 44))
+        logo_row.addWidget(lg)
+        lt = QVBoxLayout()
+        lt.setSpacing(0)
+        lt.addWidget(_label("PlayBoosted", "logo"))
+        lt.addWidget(_label("ADVANCED", "logoSub"))
+        logo_row.addLayout(lt)
+        logo_row.addStretch(1)
+        sv.addLayout(logo_row)
+        sv.addSpacing(22)
+
+        self.stack = QStackedWidget()
+        self.home = HomePage(ctl)
+        self.games = GamesPage(ctl)
+        self.mousep = MousePage(ctl)
+        self.monitor = MonitorPage(ctl)
+        self.excl = ExclusionsPage(ctl)
+        self.settings = SettingsPage(ctl)
+        group = QButtonGroup(root)
+        self.nav = []
+        for i, (text, tip, page) in enumerate((
+                (tr("Главная"), tr("Текущий режим, журнал событий"), self.home),
+                (tr("Игры"), tr("Список игр: сканирование, ручное добавление"), self.games),
+                (tr("Мышь"), tr("Антидребезг кнопок мыши"), self.mousep),
+                (tr("Монитор"), tr("Температура, частоты и потребление GPU, CPU и батареи"), self.monitor),
+                (tr("Исключения"), tr("Лёгкие игры и программы, которые не считаются играми"), self.excl),
+                (tr("Настройки"), tr("Лимиты процессора, определение игр, автозапуск, язык"), self.settings))):
+            b = QPushButton(text)
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, i=i: self._goto(i))
+            group.addButton(b)
+            sv.addWidget(b)
+            self.nav.append(b)
+            if page is self.home:                 # в невысоком окне страница прокручивается, а не сжимает карточки
+                sc = QScrollArea()
+                sc.setWidgetResizable(True)
+                sc.setFrameShape(QFrame.Shape.NoFrame)
+                sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                sc.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+                sc.viewport().setAutoFillBackground(False)
+                sc.setWidget(page)
+                self.stack.addWidget(sc)
+            else:
+                self.stack.addWidget(page)
+        sv.addStretch(1)
+        self.side_status = QFrame()
+        self.side_status.setObjectName("sideStatus")
+        self.side_status.setToolTip(tr("Что сейчас делает программа"))
+        ss = QVBoxLayout(self.side_status)
+        ss.setContentsMargins(14, 10, 14, 10)
+        ss.setSpacing(2)
+        self.side_title = _label("…", "h2")
+        self.side_sub = _label("", "sub", True)
+        ss.addWidget(self.side_title)
+        ss.addWidget(self.side_sub)
+        sv.addWidget(self.side_status)
+        h.addWidget(side)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(28, 16, 20, 0)
+        bar.addStretch(1)
+        self.theme_btn = QPushButton()
+        self.theme_btn.setToolTip(tr("Светлая / тёмная тема"))
+        self.theme_btn.clicked.connect(self._toggle_theme)
+        bar.addWidget(self.theme_btn)
+        right.addLayout(bar)
+        right.addWidget(self.stack, 1)
+        rw = QWidget()
+        rw.setLayout(right)
+        h.addWidget(rw, 1)
+
+        self.home.mode_chosen.connect(ctl.engine.set_mode)
+        self.home.oc_changed.connect(ctl.engine.set_oc_level)
+        self.home.overlay_cb.blockSignals(True)
+        self.home.overlay_cb.setChecked(self.store.settings.overlay)
+        self.home.overlay_cb.blockSignals(False)
+        self.home.overlay_toggled.connect(self._overlay_toggled)
+        self.home.diagnostics_requested.connect(self._diagnostics)
+        self.settings.theme_changed.connect(self.apply_theme)
+        self.settings.backdrop_changed.connect(self.set_backdrop)
+        self.settings.language_changed.connect(self._apply_language)
+
+        self.stack.setCurrentIndex(index)
+        self.nav[index].setChecked(True)
+        self._last_tray = None
+        self._theme_text(self.store.settings.theme)
+        self.home.knob.set_dark(self.store.settings.theme == "dark")
+
+    def _apply_language(self, code: str):
+        self.store.settings.language = code
+        self.store.save()
+        i18n.set_language(code)
+        idx = self.stack.currentIndex()
+
+        def rebuild():
+            self._build_ui(idx)
+            self._fill_tray_menu()
+            self.refresh()
+        QTimer.singleShot(0, rebuild)      # не удаляем виджет изнутри его же сигнала
+
+    # ------------------------------------------------------------ тема / навигация
+    def _goto(self, i):
+        self.stack.setCurrentIndex(i)
+        if self.stack.widget(i) is self.excl:
+            self.excl.refresh()
+
+    def _theme_text(self, name: str):
+        self.theme_btn.setText(tr("Светлая тема") if name == "dark" else tr("Тёмная тема"))   # на что переключим
+
+    def _toggle_theme(self):
+        self.apply_theme("dark" if self.store.settings.theme == "light" else "light")
+
+    def apply_theme(self, name: str):
+        self.store.settings.theme = name
+        self.store.save()
+        self.home.knob.set_dark(name == "dark")
+        kind = self.store.settings.backdrop
+        aurora = kind == "aurora"
+        glass = backdrop.glass_active(kind)
+        QApplication.instance().setStyleSheet(
+            stylesheet(name, icons.write_check_png(str(data_dir() / 'check.png')), glass, solid_popup=aurora))
+        self.root.set_style(aurora, name)
+        backdrop.apply(self, name == "dark", "off" if aurora else kind)
+        if aurora:
+            backdrop.tint_caption(self, title_color(name), name == "dark")
+        self._theme_text(name)
+
+    def set_backdrop(self, kind: str):
+        self.store.settings.backdrop = kind
+        self.store.save()
+        self.apply_theme(self.store.settings.theme)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        kind = self.store.settings.backdrop
+        backdrop.apply(self, self.store.settings.theme == "dark", "off" if kind == "aurora" else kind)
+        if kind == "aurora":
+            backdrop.tint_caption(self, title_color(self.store.settings.theme), self.store.settings.theme == "dark")
+
+    # ------------------------------------------------------------ трей
+    def _make_tray(self):
+        self.tray = QSystemTrayIcon(icons.mode_icon("quiet"), self)
+        self._tray_menu = QMenu()
+        self.tray.setContextMenu(self._tray_menu)
+        self._fill_tray_menu()
+        self.tray.activated.connect(self._tray_click)
+        self.tray.show()
+
+    def _fill_tray_menu(self):
+        if self.tray is None:
+            return
+        menu = self._tray_menu
+        menu.clear()
+        menu.addAction(tr("Открыть PlayBoosted"), self.show_window)
+        menu.addSeparator()
+        self._mode_actions = {}
+        for key, text in (("auto", tr("Авто")), ("game", tr("Игровой (принудительно)")),
+                          ("quiet", tr("Тихий (принудительно)"))):
+            a = menu.addAction(text)
+            a.setCheckable(True)
+            a.triggered.connect(lambda _=False, k=key: self.ctl.engine.set_mode(k))
+            self._mode_actions[key] = a
+        menu.addSeparator()
+        menu.addAction(tr("Выход"), self.quit_app)
+
+    def _tray_click(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            if self.isVisible() and not self.isMinimized():
+                self.hide()
+            else:
+                self.show_window()
+
+    def show_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_app(self):
+        self._quitting = True
+        try:
+            self._update_overlay({}, force_hide=True)     # прячет оверлей, гасит датчики и PresentMon
+            self._hotkey.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.tray:
+            self.tray.hide()
+        QApplication.instance().quit()
+
+    def closeEvent(self, e):
+        if self._quitting or self.tray is None:
+            e.accept()
+            return
+        e.ignore()
+        self.hide()
+        if not getattr(self, "_hint_shown", False):
+            self._hint_shown = True
+            self.tray.showMessage(tr("PlayBoosted работает в трее"),
+                                  tr("Окно закрыто, но мониторинг продолжается. Выход через значок в трее."),
+                                  QSystemTrayIcon.MessageIcon.Information, 4000)
+
+    # ------------------------------------------------------------ периодическое обновление
+    def refresh(self):
+        snap = self.ctl.engine.snapshot()
+        self.home.update_state(snap, len(self.store.games))
+        self.games.set_running({t["label"] for t in snap["tracked"]})
+        m = self.ctl.mouse
+        m.paused = bool(snap["tracked"]) and self.store.settings.mouse_pause_in_games
+        if m.dirty and time.time() - m._saved_at > 15:     # статистику пишем на диск не чаще раза в 15 с
+            m.dirty, m._saved_at = False, time.time()
+            self.store.save()
+        mode = snap["effective"]
+        word = {"game": tr("Игровой"), "light": tr("Лёгкий")}.get(mode, tr("Тихий"))
+        self.side_title.setText(word if snap["power_ok"] else tr("Ошибка питания"))
+        self.side_sub.setText(snap["profile"].split(" · ")[0] + (
+            "\n" + tr("Игр запущено: {n}", n=len(snap["tracked"])) if snap["tracked"] else ""))
+        key = (mode, snap["power_ok"], snap["setting"], len(snap["tracked"]), i18n.current())
+        if self.tray and key != self._last_tray:
+            self._last_tray = key
+            self.tray.setIcon(icons.mode_icon(mode, snap["power_ok"]))
+            names = ", ".join(t["label"] for t in snap["tracked"]) or tr("нет игр")
+            self.tray.setToolTip(tr("PlayBoosted: режим «{mode}»", mode=word.lower()) + "\n" + names)
+            for k, a in self._mode_actions.items():
+                a.setChecked(k == snap["setting"])
+        self._update_overlay(snap)
+        if snap["oc"]["error"] == "admin" and not getattr(self, "_admin_asked", False):
+            self._admin_asked = True
+            self._offer_admin()
+        for ev in self.ctl.engine.pop_unknown():
+            self._ask_unknown(ev)
+
+    def _overlay_toggled(self, on: bool):
+        self.store.settings.overlay = on
+        self.store.save()
+        self._update_overlay(self.ctl.engine.snapshot())
+
+    def _update_overlay(self, snap: dict, force_hide: bool = False):
+        """Оверлей виден в любом режиме, пока включён. FPS (PresentMon) считается, только когда идёт игра."""
+        from .. import fps as fpsmod
+        from ..sensors import Sensors
+        from .overlay import OverlayWindow, format_lines
+        show = self.store.settings.overlay and not force_hide
+        if not show:
+            if self._overlay is not None:
+                self._overlay.hide()
+            if self._ov_sensors is not None:
+                self._ov_sensors.stop()
+            if self._fps is not None:
+                self._fps.stop()
+            return
+        if self._overlay is None:
+            self._overlay = OverlayWindow()
+            self._ov_sensors = Sensors()
+            self._fps = fpsmod.FpsMeter()
+        if not self._ov_sensors.running:
+            self._ov_sensors.start()
+        if snap["tracked"]:
+            self._fps.start(snap["tracked"][0]["pid"])
+        else:
+            self._fps.stop()
+        self._overlay.set_lines(format_lines(snap["oc"], self._ov_sensors.data or {}, self._fps.current(),
+                                             self._fps.available))
+        if not self._overlay.isVisible():
+            self._overlay.show()
+
+    def _offer_admin(self):
+        from .elevate import relaunch_as_admin
+        if dlg.confirm(self, tr("Разгон GPU"),
+                       tr("Для разгона нужны права администратора. Перезапустить PlayBoosted от имени администратора?"),
+                       tr("Перезапустить"), tr("Не сейчас")):
+            if relaunch_as_admin():
+                self.quit_app()
+
+    # ------------------------------------------------------------ уведомления и вопросы
+    def toast(self, text: str):
+        if self._toast_label is None:
+            self._toast_label = QLabel(self)
+            self._toast_label.setObjectName("badge")
+            self._toast_label.setStyleSheet("QLabel{padding:10px 18px;border-radius:14px;font-size:13px;}")
+        t = self._toast_label
+        t.setText(text)
+        t.adjustSize()
+        t.move((self.width() - t.width()) // 2, self.height() - t.height() - 24)
+        t.show()
+        t.raise_()
+        QTimer.singleShot(4500, t.hide)
+
+    def _ask_unknown(self, ev: dict):
+        if self._asking:
+            self.ctl.engine.unknown_events.append(ev)   # вернём в очередь, спросим позже
+            return
+        self._asking = True
+        if self.tray:
+            self.tray.showMessage(tr("Похоже, это игра"),
+                                  tr("{proc} сильно грузит GPU. Включён игровой режим.", proc=ev["proc"]),
+                                  QSystemTrayIcon.MessageIcon.Information, 5000)
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("PlayBoosted: найдена игра"))
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(tr("«{name}» (процесс {proc}) долго грузит 3D-движок GPU.\n\n"
+                       "Это игра? Если да, добавлю в список, и режим будет включаться сразу при запуске.",
+                       name=ev["name"], proc=ev["proc"]))
+        add = box.addButton(tr("Это игра, добавить"), QMessageBox.ButtonRole.AcceptRole)
+        light = box.addButton(tr("Лёгкая игра"), QMessageBox.ButtonRole.ActionRole)
+        no = box.addButton(tr("Не игра, исключить"), QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(tr("Позже"), QMessageBox.ButtonRole.RejectRole)
+
+        def done(_):
+            self._asking = False
+            clicked = box.clickedButton()
+            if clicked is add and ev.get("exe"):
+                self.ctl.add_exe(ev["exe"], ev["name"])
+                self.toast(tr("Добавлено: {name}", name=ev["name"]))
+            elif clicked is light:
+                self.ctl.mark_light(ev["proc"], ev.get("exe") or "", ev["name"])
+                self.toast(tr("{name}: лёгкая игра (энергосбережение, CPU без лимита)", name=ev["name"]))
+            elif clicked is no:
+                self.ctl.ignore_process(ev["proc"])
+                self.toast(tr("{name} добавлен в исключения", name=ev["proc"]))
+        box.finished.connect(done)
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.show()
+
+    def _diagnostics(self):
+        text = self.power.diagnostics() or tr("нет данных")
+        self.ctl.engine._log(tr("Диагностика:\n{text}", text=text))
+        QMessageBox.information(self, tr("Диагностика питания"), text)
+
+    # ------------------------------------------------------------ drag & drop
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for url in e.mimeData().urls():
+            path = url.toLocalFile()
+            if path.lower().endswith(".lnk"):
+                target = QFileInfo(path).symLinkTarget()
+                if target:
+                    path = target
+            if os.path.isdir(path):
+                self._goto_games()
+                self.ctl.add_folder(path)
+            elif path.lower().endswith(".exe"):
+                self._goto_games()
+                self.games.add_exe(path)
+
+    def _goto_games(self):
+        self.stack.setCurrentIndex(1)
+        self.nav[1].setChecked(True)

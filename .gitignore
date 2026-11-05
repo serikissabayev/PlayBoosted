@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+build/
+dist/
+*.spec
+selftest.txt
+
+.pytest_cache/
+*.zip
+Output/
+*.spec

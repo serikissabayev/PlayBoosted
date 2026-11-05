@@ -1,0 +1,205 @@
+"""Разгон видеокарты по уровням: Low 3%, Medium 5%, High 7%, Critical 10% от максимальной частоты ядра.
+
+NVIDIA: через NVML (nvml.dll входит в драйвер), смещение частоты ядра GPC. Нужны права администратора.
+AMD: определяется, но разгон пока не включён (нужен ADLX/Overdrive8, проверять надо на живой карте Radeon).
+Любое смещение сбрасывается при выходе из программы, при выходе из режима «Игра» и при запуске программы.
+"""
+from __future__ import annotations
+
+import atexit
+import logging
+import sys
+
+log = logging.getLogger("gameboost.oc")
+
+LEVEL_PERCENT = {0: 0, 1: 3, 2: 5, 3: 7, 4: 10}
+LEVEL_NAMES = {0: "Off", 1: "Low", 2: "Medium", 3: "High", 4: "Critical"}
+STEP_MHZ = 15                  # шаг смещения у видеокарт NVIDIA
+
+# коды результата
+OK, NO_ADMIN, UNSUPPORTED, FAILED, LOCKED = "ok", "admin", "unsupported", "failed", "locked"
+
+
+def percent_to_offset(max_clock_mhz: int, percent: float, limit: int | None = None) -> int:
+    """Процент от максимальной частоты -> смещение в МГц, кратное шагу 15 (не больше limit, если он известен)."""
+    if percent <= 0 or max_clock_mhz <= 0:
+        return 0
+    off = int(round(max_clock_mhz * percent / 100 / STEP_MHZ)) * STEP_MHZ
+    off = max(off, STEP_MHZ)
+    if limit is not None:
+        off = min(off, (limit // STEP_MHZ) * STEP_MHZ)
+    return off
+
+
+class NullOC:
+    """Нет поддерживаемой карты (или не Windows)."""
+    vendor = ""
+    name = ""
+    available = False
+
+    def __init__(self, reason: str = UNSUPPORTED, vendor: str = "", name: str = ""):
+        self.reason = reason
+        self.vendor = vendor
+        self.name = name
+        self.offset = 0
+
+    def apply(self, percent: float) -> tuple[str, int]:
+        return self.reason, 0
+
+    def reset(self) -> None:
+        pass
+
+
+def _clock_offset_struct():
+    import ctypes
+
+    class ClockOffset(ctypes.Structure):          # nvmlClockOffset_v1_t
+        _fields_ = [("version", ctypes.c_uint), ("type", ctypes.c_uint), ("pstate", ctypes.c_uint),
+                    ("clockOffsetMHz", ctypes.c_int), ("minClockOffsetMHz", ctypes.c_int),
+                    ("maxClockOffsetMHz", ctypes.c_int)]
+    return ClockOffset
+
+
+def _new_offset(type_: int = 0):
+    """NVML_STRUCT_VERSION(ClockOffset, 1) = sizeof | (1 << 24); тип 0 = GRAPHICS, P-state 0."""
+    import ctypes
+    S = _clock_offset_struct()
+    s = S()
+    s.version = ctypes.sizeof(S) | (1 << 24)
+    s.type, s.pstate = type_, 0
+    return s
+
+
+class NvmlOC:
+    available = True
+    vendor = "NVIDIA"
+
+    def __init__(self, lib):
+        self.lib = lib
+        self.offset = 0
+        self.handle = None
+        self.name = ""
+        self.max_clock = 0
+        self._init()
+
+    @staticmethod
+    def _c():
+        import ctypes
+        return ctypes
+
+    def _init(self):
+        ct = self._c()
+        L = self.lib
+        if L.nvmlInit_v2() != 0:
+            raise OSError("nvmlInit failed")
+        h = ct.c_void_p()
+        if L.nvmlDeviceGetHandleByIndex_v2(0, ct.byref(h)) != 0:
+            raise OSError("no NVIDIA device")
+        self.handle = h
+        buf = ct.create_string_buffer(96)
+        if L.nvmlDeviceGetName(h, buf, 96) == 0:
+            self.name = buf.value.decode(errors="replace")
+        mx = ct.c_uint()
+        if L.nvmlDeviceGetMaxClockInfo(h, 0, ct.byref(mx)) == 0:      # 0 = NVML_CLOCK_GRAPHICS
+            self.max_clock = mx.value
+
+    def offset_range(self) -> tuple[int, int] | None:
+        """Допустимый диапазон смещения ядра (мин, макс) в МГц по данным драйвера. (0, 0) = карта не даёт разгонять."""
+        ct = self._c()
+        fn = getattr(self.lib, "nvmlDeviceGetClockOffsets", None)      # новый API (драйверы 555+)
+        if fn is not None:
+            s = _new_offset()
+            if fn(self.handle, ct.byref(s)) == 0:
+                return s.minClockOffsetMHz, s.maxClockOffsetMHz
+        lo, hi = ct.c_int(), ct.c_int()
+        fn = getattr(self.lib, "nvmlDeviceGetGpcClkMinMaxVfOffset", None)
+        if fn and fn(self.handle, ct.byref(lo), ct.byref(hi)) == 0:
+            return lo.value, hi.value
+        return None
+
+    def _set(self, off: int) -> int:
+        """Ставит смещение: сначала новый nvmlDeviceSetClockOffsets, затем старый (устаревший) вызов."""
+        ct = self._c()
+        rc = 13                                                          # NVML_ERROR_FUNCTION_NOT_FOUND
+        fn = getattr(self.lib, "nvmlDeviceSetClockOffsets", None)
+        if fn is not None:
+            s = _new_offset()
+            s.clockOffsetMHz = off
+            rc = fn(self.handle, ct.byref(s))
+            if rc == 0:
+                return 0
+            log.info("nvmlDeviceSetClockOffsets(%s) -> %s", off, rc)
+        old = getattr(self.lib, "nvmlDeviceSetGpcClkVfOffset", None)
+        if old is not None:
+            rc2 = old(self.handle, ct.c_int(off))
+            if rc2 == 0:
+                return 0
+            log.info("nvmlDeviceSetGpcClkVfOffset(%s) -> %s", off, rc2)
+            rc = rc2 if rc in (13, 3) else rc
+        return rc
+
+    def apply(self, percent: float) -> tuple[str, int]:
+        rng = self.offset_range()
+        if rng is not None and rng[1] <= 0:
+            return LOCKED, 0                       # драйвер/BIOS ноутбука не разрешают положительное смещение
+        off = percent_to_offset(self.max_clock, percent, rng[1] if rng else None)
+        rc = self._set(off)
+        if rc == 0:
+            self.offset = off
+            return OK, off
+        return {4: NO_ADMIN, 3: UNSUPPORTED, 13: UNSUPPORTED}.get(rc, FAILED), 0
+
+    def reset(self) -> None:
+        try:
+            if self.handle is not None:
+                self._set(0)
+            self.offset = 0
+        except Exception:  # noqa: BLE001
+            log.exception("oc reset")
+
+    def diagnostics(self) -> str:
+        rng = self.offset_range()
+        return (f"{self.name}: max {self.max_clock} MHz, offset range "
+                f"{'unknown' if rng is None else f'{rng[0]}..{rng[1]} MHz'}, "
+                f"new API {'yes' if getattr(self.lib, 'nvmlDeviceSetClockOffsets', None) else 'no'}")
+
+
+def _load_nvml():
+    import ctypes
+    last = None
+    for path in ("nvml.dll", r"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll"):
+        try:
+            return ctypes.CDLL(path)
+        except OSError as e:
+            last = e
+    raise last or OSError("nvml.dll not found")
+
+
+def _amd_name() -> str:
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name"],
+            capture_output=True, text=True, timeout=8, creationflags=0x08000000).stdout
+        for line in out.splitlines():
+            if "radeon" in line.lower() or line.strip().upper().startswith("AMD"):
+                return line.strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def create_oc():
+    """Выбрать бэкенд разгона для этого компьютера."""
+    if sys.platform != "win32":
+        return NullOC(UNSUPPORTED)
+    try:
+        oc = NvmlOC(_load_nvml())
+        atexit.register(oc.reset)          # на случай аварийного выхода
+        return oc
+    except Exception as e:  # noqa: BLE001
+        log.info("NVML недоступен: %s", e)
+    amd = _amd_name()
+    if amd:
+        return NullOC(UNSUPPORTED, "AMD", amd)
+    return NullOC(UNSUPPORTED)

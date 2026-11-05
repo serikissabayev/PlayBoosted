@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru" class="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlayBoosted UI (Tailwind)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap&subset=cyrillic" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.11"></script>
+<style type="text/tailwindcss">
+  @custom-variant dark (&:where(.dark, .dark *));
+  @theme {
+    --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+    --color-background: #ffffff; --color-foreground: #09090b;
+    --color-muted: #f4f4f5; --color-muted-foreground: #71717a;
+    --color-border: #e4e4e7; --color-primary: #18181b; --color-primary-foreground: #fafafa;
+  }
+  .dark { --color-background: #09090b; --color-foreground: #fafafa; --color-muted: #27272a;
+          --color-muted-foreground: #a1a1aa; --color-border: #27272a; --color-primary: #fafafa; --color-primary-foreground: #18181b; }
+  body { @apply bg-background text-foreground font-sans antialiased; }
+</style>
+</head>
+<body class="min-h-screen">
+<div class="flex min-h-screen">
+  <!-- sidebar -->
+  <aside class="w-60 shrink-0 border-r border-border flex flex-col p-4">
+    <div class="flex items-center gap-3 px-1 pt-2 pb-6">
+      <div class="size-11 rounded-xl bg-gradient-to-br from-lime-400 to-green-600 grid place-items-center text-white text-xl">⚡</div>
+      <div><div class="text-xl font-semibold tracking-tight leading-5">PlayBoosted</div>
+      <div class="text-[10px] tracking-[0.3em] text-muted-foreground">ADVANCED</div></div>
+    </div>
+    <nav class="flex flex-col gap-1 text-sm font-medium" id="nav">
+      <button class="nav active">Главная</button><button class="nav">Игры</button>
+      <button class="nav">Мышь</button><button class="nav">Монитор</button>
+      <button class="nav">Исключения</button><button class="nav">Настройки</button>
+    </nav>
+    <div class="mt-auto rounded-lg border border-border bg-muted/40 p-3">
+      <div class="font-semibold">Игровой</div>
+      <div class="text-xs text-muted-foreground">Best Performance<br>Игр запущено: 1</div>
+    </div>
+  </aside>
+
+  <!-- main -->
+  <main class="flex-1 p-8 max-w-5xl">
+    <div class="flex items-start justify-between">
+      <h1 class="text-2xl font-semibold tracking-tight">Главная</h1>
+      <button id="theme" class="h-10 px-4 text-sm font-medium rounded-lg border border-border hover:bg-muted grid place-items-center" title="Светлая / тёмная тема">Тёмная тема</button>
+    </div>
+
+    <section class="mt-5 rounded-xl border border-border p-6 flex items-center gap-6">
+      <div class="size-20 rounded-full bg-green-600 grid place-items-center text-white text-4xl shrink-0">⚡</div>
+      <div class="flex-1">
+        <div class="text-2xl font-semibold tracking-tight">Игровой режим</div>
+        <div class="text-sm text-muted-foreground mt-1">Best Performance · CPU 100% (сеть) / 100% (батарея)</div>
+        <div class="text-sm text-muted-foreground">Сейчас запущено: Starfall Odyssey (PID 1)</div>
+      </div>
+      <div class="text-right">
+        <div class="text-sm text-muted-foreground mb-2">Управление</div>
+        <div class="inline-flex gap-1.5 rounded-lg" id="seg">
+          <button class="seg on">Авто</button><button class="seg">Игра</button><button class="seg">Тихий</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="mt-4 grid grid-cols-3 gap-4">
+      <div class="rounded-xl border border-border px-4 py-3"><div class="text-sm text-muted-foreground">Игр в базе</div><div class="text-lg font-semibold">7</div></div>
+      <div class="rounded-xl border border-border px-4 py-3">
+        <div class="flex items-center justify-between"><span class="text-sm text-muted-foreground">Загрузка GPU (3D)</span>
+          </div>
+        <div class="text-lg font-semibold">Starfall.exe 83%</div></div>
+      <div class="rounded-xl border border-border px-4 py-3"><div class="text-sm text-muted-foreground">Источник данных GPU</div><div class="text-lg font-semibold">счётчики Windows</div></div>
+    </div>
+
+    
+    <div class="mt-6 flex items-end justify-between">
+      <div><h2 class="font-semibold tracking-tight">Запущенные программы</h2>
+      <p class="text-sm text-muted-foreground">Выберите, что считать игрой. Изменения действуют сразу.</p></div>
+      <input class="h-9 w-56 rounded-lg border border-border bg-transparent px-3 text-sm" placeholder="Поиск по названию…">
+    </div>
+    <div class="mt-3 rounded-xl border border-border divide-y divide-border">
+      <div class="flex items-center gap-4 px-4 py-3"><div class="flex-1"><div class="font-medium">StarfallOdyssey.exe <span class="ml-2 rounded-md bg-primary px-2 py-0.5 text-[11px] text-primary-foreground">игра</span></div><div class="text-xs text-muted-foreground">D:\Games\Starfall Odyssey</div></div>
+        <div class="w-28"><div class="h-1.5 rounded bg-muted"><div class="h-1.5 w-[83%] rounded bg-primary"></div></div><div class="mt-1 text-right text-xs text-muted-foreground">GPU 83%</div></div>
+        <button class="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted">Не игра</button></div>
+      <div class="flex items-center gap-4 px-4 py-3"><div class="flex-1"><div class="font-medium">javaw.exe</div><div class="text-xs text-muted-foreground">C:\Program Files\Java\bin</div></div>
+        <div class="w-28"><div class="h-1.5 rounded bg-muted"><div class="h-1.5 w-[22%] rounded bg-primary"></div></div><div class="mt-1 text-right text-xs text-muted-foreground">GPU 22%</div></div>
+        <div class="flex gap-2"><button class="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground">Игра</button><button class="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted">Лёгкая игра</button><button class="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted">Не игра</button></div></div>
+      <div class="flex items-center gap-4 px-4 py-3"><div class="flex-1"><div class="font-medium">chrome.exe <span class="ml-2 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground">игнорируется</span></div><div class="text-xs text-muted-foreground">C:\Program Files\Google\Chrome</div></div>
+        <div class="w-28"><div class="h-1.5 rounded bg-muted"><div class="h-1.5 w-[4%] rounded bg-primary"></div></div><div class="mt-1 text-right text-xs text-muted-foreground">GPU 4%</div></div>
+        <button class="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted">Вернуть</button></div>
+    </div>
+    <div class="mt-6 flex items-center justify-between">
+      <h2 class="font-semibold tracking-tight">Журнал событий</h2>
+      <button class="rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-muted">Диагностика питания</button>
+    </div>
+    <pre class="mt-3 rounded-xl border border-border bg-muted/40 p-4 font-mono text-xs leading-5 h-24 overflow-auto">18:56:43  Режим: ИГРОВОЙ → Best Performance · CPU 100% (сеть) / 100% (батарея)
+18:56:43  Запущена игра из списка: Starfall Odyssey (PID 1)
+18:56:43  Мониторинг запущен. GPU: счётчики Windows</pre>
+  </main>
+</div>
+
+<style type="text/tailwindcss">
+  .nav { @apply text-left rounded-lg px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground; }
+  .nav.active { @apply bg-muted text-foreground font-semibold; }
+  .seg { @apply rounded-lg px-4 py-2 text-sm font-medium bg-muted text-muted-foreground; }
+  .seg.on { @apply bg-primary text-primary-foreground; }
+</style>
+<script>
+  const root = document.documentElement, t = document.getElementById('theme');
+  t.onclick = () => { root.classList.toggle('dark'); t.textContent = root.classList.contains('dark') ? 'Светлая тема' : 'Тёмная тема'; };
+  document.querySelectorAll('#seg .seg').forEach(b => b.onclick = () => {
+    document.querySelectorAll('#seg .seg').forEach(x => x.classList.remove('on')); b.classList.add('on'); });
+  document.querySelectorAll('#nav .nav').forEach(b => b.onclick = () => {
+    document.querySelectorAll('#nav .nav').forEach(x => x.classList.remove('active')); b.classList.add('active'); });
+  if (matchMedia('(prefers-color-scheme: dark)').matches) t.click();
+</script>
+</body>
+</html>

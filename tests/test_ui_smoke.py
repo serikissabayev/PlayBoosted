@@ -1,0 +1,283 @@
+import os, sys, time, tempfile
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(__file__))
+import pytest
+from PyQt6.QtWidgets import QApplication, QMessageBox
+from ui_demo import build
+from test_scanner_store import fake_exe
+
+
+def pump(app, cond, timeout=5.0):
+    t = time.time()
+    while time.time() - t < timeout:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+@pytest.fixture
+def ui(tmp_path):
+    app, win, ctl, procs, eng = build(str(tmp_path))
+    win.show()
+    app.processEvents()
+    yield app, win, ctl, procs, eng
+    win.close()
+
+
+def test_games_page_counts_and_filter(ui):
+    app, win, ctl, procs, eng = ui
+    assert "Показано 7 из 7" in win.games.count.text()
+    win.games.search.setText("hollow")
+    assert "Показано 1 из 7" in win.games.count.text()
+    win.games.search.setText("")
+
+
+def test_add_folder_scans_in_background_and_adds(ui, tmp_path):
+    app, win, ctl, procs, eng = ui
+    root = tmp_path / "torrents"
+    fake_exe(str(root / "SuperGame" / "sg.exe"), dlls=(b"d3d11.dll",))
+    n = len(ctl.store.games)
+    ctl.add_folder(str(root))
+    assert pump(app, lambda: not ctl.scanning and len(ctl.store.games) == n + 1)
+    assert any(g.name == "SuperGame" for g in ctl.store.games.values())
+
+
+def test_add_exe_manual(ui, tmp_path):
+    app, win, ctl, procs, eng = ui
+    p = str(tmp_path / "x" / "odd.exe")
+    fake_exe(p, dlls=(b"kernel32.dll",))
+    g = ctl.add_exe(p, "Odd")
+    assert g.id in ctl.store.games and "Odd" in {c.game.name for c in win.games.cards.values()}
+
+
+def test_unknown_game_dialog_add_and_exclude(ui, tmp_path):
+    app, win, ctl, procs, eng = ui
+    exe = str(tmp_path / "m" / "mystery.exe")
+    fake_exe(exe)
+    win._ask_unknown({"name": "mystery", "exe": exe, "proc": "mystery.exe"})
+    box = [b for b in win.findChildren(QMessageBox) if b.isVisible()][-1]
+    [b for b in box.buttons() if "добавить" in b.text()][0].click()
+    app.processEvents()
+    assert any(g.name == "mystery" for g in ctl.store.games.values())
+    win._ask_unknown({"name": "blk", "exe": "", "proc": "blk.exe"})
+    box = [b for b in win.findChildren(QMessageBox) if b.isVisible()][-1]
+    [b for b in box.buttons() if "исключить" in b.text()][0].click()
+    app.processEvents()
+    assert ctl.store.is_excluded("blk.exe")
+
+
+def test_mode_buttons_drive_engine(ui):
+    app, win, ctl, procs, eng = ui
+    win.home.seg_buttons["quiet"].click()
+    assert eng.store.settings.mode == "quiet" and eng.applied == "quiet"
+    win.home.seg_buttons["auto"].click()
+    eng.tick()
+    assert eng.applied == "game"
+    win.refresh()
+    assert "Игровой" in win.home.title.text()
+
+
+def test_settings_persist_and_reapply(ui):
+    app, win, ctl, procs, eng = ui
+    s = win.settings
+    spins = s.findChildren(__import__("PyQt6.QtWidgets", fromlist=["QSpinBox"]).QSpinBox)
+    spins[0].setValue(45)
+    assert ctl.store.settings.quiet_cpu_ac == 45
+    from gameboost.config import Store
+    assert Store(ctl.store.dir).settings.quiet_cpu_ac == 45
+
+
+def test_theme_toggle(ui):
+    app, win, ctl, procs, eng = ui
+    win._toggle_theme()
+    assert ctl.store.settings.theme == "dark"
+    win._toggle_theme()
+    assert ctl.store.settings.theme == "light"
+
+
+def test_tray_builds(ui):
+    app, win, ctl, procs, eng = ui
+    win._make_tray()
+    win.refresh()
+    assert win.tray is not None
+
+
+def test_exclusions_page(ui):
+    app, win, ctl, procs, eng = ui
+    win.excl.edit.setText("MyRender")
+    win.excl.add()
+    assert ctl.store.is_excluded("myrender.exe")
+
+
+def test_unknown_event_flows_from_engine(ui):
+    app, win, ctl, procs, eng = ui
+    from gameboost.procs import ProcInfo
+    procs[77] = ProcInfo(77, "zzz.exe", r"E:\zzz.exe", 9.0)
+    eng.gpu.values = {77: 90.0}
+    t = eng.clock
+    for _ in range(6):
+        eng.clock = (lambda base=eng.clock(): base + 100)  # перематываем время
+        break
+    # проще: напрямую положим событие, остальное покрыто тестами движка
+    eng.unknown_events.append({"name": "zzz", "exe": r"E:\zzz.exe", "proc": "zzz.exe"})
+    win.refresh()
+    assert any(b.isVisible() for b in win.findChildren(QMessageBox))
+
+
+def test_mouse_page_flow(ui):
+    app, win, ctl, procs, eng = ui
+    from gameboost.mouse import FakeBackend
+    be = FakeBackend()
+    ctl.mouse.backend = be
+    page = win.mousep
+    ctl.store.settings.mouse_pause_in_games = False     # в демо-данных идёт игра, пауза нам тут мешает
+    win.refresh()
+    # включение фильтра ставит хук и сохраняется
+    page.chk.setChecked(True)
+    assert ctl.store.settings.mouse_enabled and be.started == 1 and ctl.mouse.running
+    page.spins["left"].setValue(60)
+    assert ctl.store.settings.mouse_left_ms == 60
+    # режим проверки показывает интервалы
+    win.stack.setCurrentIndex(2)
+    app.processEvents()
+    page.test_btn.setChecked(True)
+    assert ctl.mouse.monitor
+    for t in (0, 15, 400):
+        ctl.mouse.on_event("left", True, t); ctl.mouse.on_event("left", False, t + 5)
+    page.refresh()
+    texts = [page.list.item(i).text() for i in range(page.list.count())]
+    assert any("ЗАБЛОКИРОВАН" in x for x in texts) and any("первый клик" in x for x in texts)
+    assert "15 мс" in page.min_lbl.text()
+    # уход со страницы выключает режим проверки, а сам фильтр остаётся
+    win.stack.setCurrentIndex(0)
+    app.processEvents()
+    assert not ctl.mouse.monitor and ctl.store.settings.mouse_enabled
+
+
+def test_mouse_paused_while_game_runs(ui):
+    app, win, ctl, procs, eng = ui           # в демо-данных идёт игра Starfall
+    win.refresh()
+    assert ctl.mouse.paused is True
+    ctl.store.settings.mouse_pause_in_games = False
+    win.refresh()
+    assert ctl.mouse.paused is False
+
+
+def test_mouse_stats_saved_to_disk(ui):
+    app, win, ctl, procs, eng = ui
+    ctl.store.settings.mouse_enabled = True
+    ctl.store.settings.mouse_pause_in_games = False
+    win.refresh()
+    ctl.mouse.on_event("left", True, 0); ctl.mouse.on_event("left", False, 70)
+    assert ctl.mouse.on_event("left", True, 80)
+    win.refresh()
+    from gameboost.config import Store
+    assert Store(ctl.store.dir).settings.mouse_blocked_total == 1
+
+
+# ---------------------------------------------------------------- блок «Запущенные программы», языки, подсказки
+def _row(win, name):
+    win.home.running.refresh(force=True)
+    for r in win.home.running.rows.values():
+        if r.entry["name"].lower() == name.lower():
+            return r
+    raise AssertionError(name)
+
+
+def _click(row, objname):
+    [b for b in row.findChildren(__import__("PyQt6.QtWidgets", fromlist=["QPushButton"]).QPushButton)
+     if b.objectName() == objname][0].click()
+
+
+def test_running_panel_game_light_ignore_reset(ui, monkeypatch):
+    app, win, ctl, procs, eng = ui
+    from gameboost.procs import ProcInfo
+    from gameboost.ui import pick_dialog as dlg
+    monkeypatch.setattr(dlg, "confirm", lambda *a, **k: True)
+    procs[2] = ProcInfo(2, "mystery.exe", r"D:\Stuff\mystery.exe", 5.0)
+    procs[3] = ProcInfo(3, "minecraft.exe", r"D:\mc\minecraft.exe", 5.0)
+    procs[4] = ProcInfo(4, "browserx.exe", r"D:\b\browserx.exe", 5.0)
+    _click(_row(win, "mystery.exe"), "actGame")
+    assert any(g.name == "mystery" for g in ctl.store.games.values())
+    eng.tick()
+    assert eng.snapshot()["effective"] == "game"
+    _click(_row(win, "minecraft.exe"), "actLight")
+    assert [g for g in ctl.store.games.values() if g.name == "minecraft"][0].profile == "light"
+    _click(_row(win, "browserx.exe"), "actIgnore")
+    assert ctl.store.is_excluded("browserx.exe")
+    # «Вернуть» отменяет выбор
+    _click(_row(win, "browserx.exe"), "actReset")
+    assert not ctl.store.is_excluded("browserx.exe")
+    _click(_row(win, "minecraft.exe"), "actReset")          # добавлена вручную, значит убирается из списка
+    assert not any(g.name == "minecraft" for g in ctl.store.games.values())
+
+
+def test_buttons_for_states():
+    from gameboost.ui.running_panel import buttons_for
+    assert buttons_for("none", False) == ["game", "light", "ignore"]
+    assert buttons_for("ignored", False) == ["reset"]
+    assert "reset" not in buttons_for("full", False) and "reset" in buttons_for("full", True)
+    assert buttons_for("light", False) == ["game", "ignore", "reset"]
+
+
+def test_language_switch_live(ui):
+    app, win, ctl, procs, eng = ui
+    win.settings.lang.setCurrentIndex(win.settings.lang.findData("en"))
+    assert pump(app, lambda: win.nav[0].text().endswith("Home"))
+    assert ctl.store.settings.language == "en"
+    win.settings.lang.setCurrentIndex(win.settings.lang.findData("ru"))
+    assert pump(app, lambda: win.nav[0].text().endswith("Главная"))
+
+
+def test_instant_tooltip(ui):
+    app, win, ctl, procs, eng = ui
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtWidgets import QToolTip
+    from gameboost.ui.fasttip import InstantTips
+    f = InstantTips()
+    f.eventFilter(win.home.seg_buttons['game'], QEvent(QEvent.Type.Enter))
+    assert QToolTip.isVisible() and QToolTip.text() == win.home.seg_buttons['game'].toolTip()
+
+
+def test_glass_stylesheet_and_unsupported_platform(ui):
+    app, win, ctl, procs, eng = ui
+    from gameboost.ui import backdrop
+    from gameboost.ui.theme import stylesheet
+    assert not backdrop.supported()          # на Linux эффект выключен, окно остаётся непрозрачным
+    assert win.settings.bd.currentData() == "aurora"
+    g = stylesheet("light", "", True)
+    assert "rgba(255,255,255,105)" in g and "QComboBox QAbstractItemView { background: rgba(252,252,252,200)" in g.replace("{{", "{")
+    assert "rgba(" not in stylesheet("light", "", False).split("QToolTip")[0]
+    win.set_backdrop("acrylic")
+    assert ctl.store.settings.backdrop == "acrylic"
+
+
+def test_popup_glass_calls_dwm_on_windows(monkeypatch):
+    from gameboost.ui import backdrop
+    calls = []
+    monkeypatch.setattr(backdrop, "supported", lambda: True)
+    monkeypatch.setattr(backdrop, "_set", lambda h, a, v: calls.append((a, v)) or True)
+    from PyQt6.QtWidgets import QMenu, QApplication
+    from PyQt6.QtCore import QEvent
+    app = QApplication.instance() or QApplication([])
+    m = QMenu()
+    f = backdrop.PopupGlass(None, lambda: True, lambda: "mica")
+    f.eventFilter(m, QEvent(QEvent.Type.Polish))
+    f.eventFilter(m, QEvent(QEvent.Type.Show))
+    assert (backdrop.DWMWA_SYSTEMBACKDROP_TYPE, 3) in calls and (backdrop.DWMWA_USE_IMMERSIVE_DARK_MODE, 1) in calls
+
+
+def test_apply_extends_frame_so_mica_is_not_black(ui, monkeypatch):
+    app, win, ctl, procs, eng = ui
+    from gameboost.ui import backdrop
+    calls = []
+    monkeypatch.setattr(backdrop, "supported", lambda: True)
+    monkeypatch.setattr(backdrop, "_extend_frame", lambda h, on=True: calls.append(("extend", on)) or True)
+    monkeypatch.setattr(backdrop, "_set", lambda h, a, v: calls.append((a, v)) or True)
+    backdrop.apply(win, False, "mica")
+    assert ("extend", True) in calls and (backdrop.DWMWA_SYSTEMBACKDROP_TYPE, 2) in calls
+    calls.clear()
+    backdrop.apply(win, False, "off")
+    assert ("extend", False) in calls and (backdrop.DWMWA_SYSTEMBACKDROP_TYPE, 1) in calls

@@ -1,0 +1,27 @@
+@echo off
+chcp 65001 >nul
+setlocal
+cd /d "%~dp0"
+set "VENV=%LOCALAPPDATA%\GameBoost\venv"
+set "PY="
+where py >nul 2>nul && set "PY=py -3"
+if not defined PY ( where python >nul 2>nul && set "PY=python" )
+if not defined PY (
+  echo Python не найден. Установите его командой:  winget install Python.Python.3.12
+  echo После установки запустите этот файл снова.
+  pause
+  exit /b 1
+)
+if not exist "%VENV%\Scripts\python.exe" (
+  echo Первый запуск: создаю окружение и ставлю зависимости, подождите 1-2 минуты...
+  %PY% -m venv "%VENV%" || goto :err
+  "%VENV%\Scripts\python.exe" -m pip install --upgrade pip >nul
+  "%VENV%\Scripts\python.exe" -m pip install -r requirements.txt || goto :err
+)
+start "" "%VENV%\Scripts\pythonw.exe" "%~dp0main.py" %*
+exit /b 0
+:err
+echo.
+echo Не удалось установить зависимости. Проверьте интернет и попробуйте снова.
+pause
+exit /b 1

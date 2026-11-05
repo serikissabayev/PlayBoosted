@@ -1,0 +1,137 @@
+"""Разгон GPU, крутилка, оверлей и FPS (без железа: подставные бэкенды)."""
+from gameboost import fps, gpuoc
+from gameboost.config import Store
+from gameboost.engine import Engine
+from gameboost.ui.overlay import format_lines
+
+
+class FakeOC:
+    available, vendor, name = True, "NVIDIA", "Fake GPU"
+
+    def __init__(self, code="ok"):
+        self.code, self.calls, self.offset = code, [], 0
+
+    def apply(self, pct):
+        self.calls.append(pct)
+        if self.code == "ok":
+            self.offset = int(pct * 20)
+            return "ok", self.offset
+        return self.code, 0
+
+    def reset(self):
+        self.calls.append("reset")
+        self.offset = 0
+
+
+def make_engine(tmp_path, oc):
+    from gameboost.gpu import FakeGpuMonitor
+    from gameboost.power import DryRunPower
+    store = Store(tmp_path / "cfg")
+    eng = Engine(store, DryRunPower(), FakeGpuMonitor(), lister=lambda: [], clock=lambda: 1000.0,
+                 state_file=tmp_path / "state.json", oc=oc)
+    eng.start()
+    return eng
+
+
+def test_percent_to_offset():
+    assert gpuoc.percent_to_offset(2100, 3) == 60          # 63 -> кратно 15
+    assert gpuoc.percent_to_offset(2100, 10) == 210
+    assert gpuoc.percent_to_offset(2100, 10, limit=100) == 90
+    assert gpuoc.percent_to_offset(0, 5) == 0 and gpuoc.percent_to_offset(2100, 0) == 0
+
+
+def test_knob_level_at():
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from gameboost.ui.knob import ANGLES, OcKnob
+    k = OcKnob()
+    c = k._center()
+    for lvl, ang in enumerate(ANGLES):
+        assert k.level_at(k._pt(c, 37, ang)) == lvl
+    k.set_level(2)
+    assert app is not None
+
+
+def test_fps_parse():
+    cols = fps.parse_header("Application,ProcessID,MsBetweenPresents,FrameTime")
+    assert fps.frame_ms(cols, "Game.exe,10,16.7,16.7") == 16.7
+    assert fps.frame_ms(cols, "Game.exe,10,abc,0") is None
+    assert round(fps.fps_from_times([10.0] * 100)) == 100 and fps.fps_from_times([]) is None
+
+
+def test_overlay_lines():
+    data = {"gpu": {"clock": 1900, "mem_clock": 8000, "temp": 71}, "cpu_temp": 64}
+    lines = format_lines({"applied": 2, "offset": 105}, data, 143.4, True)
+    text = "\n".join(lines)
+    assert "143" in text and "1900" in text and "8000" in text and "71" in text and "64" in text and "+105" in text
+    assert "—" in format_lines({}, {}, None, True)[0]
+
+
+def test_oc_only_in_game_mode_and_reset(tmp_path):
+    oc = FakeOC()
+    eng = make_engine(tmp_path, oc)
+    assert oc.calls == ["reset"]                       # при старте всегда чистое состояние
+    eng.set_oc_level(2)                                 # режим авто: разгона нет
+    assert eng.snapshot()["oc"]["applied"] == 0 and oc.calls == ["reset"]
+    eng.set_mode("game")
+    assert eng.snapshot()["oc"]["applied"] == 2 and oc.calls[-1] == 5
+    eng.set_mode("quiet")                               # вышли из «Игра» -> снят
+    assert eng.snapshot()["oc"]["applied"] == 0 and oc.calls[-1] == "reset"
+    eng.set_mode("game")
+    assert eng.snapshot()["oc"]["applied"] == 2
+    eng.shutdown()                                      # закрытие программы снимает всегда
+    assert oc.calls[-1] == "reset" and oc.offset == 0
+
+
+def test_oc_critical_not_saved_and_admin_error(tmp_path):
+    oc = FakeOC()
+    eng = make_engine(tmp_path, oc)
+    eng.set_mode("game")
+    eng.set_oc_level(4)
+    assert eng.snapshot()["oc"]["applied"] == 4 and oc.calls[-1] == 10
+    assert eng.store.settings.oc_level == 3            # Critical на следующий запуск не переносится
+    bad = make_engine(tmp_path / "b", FakeOC("admin"))
+    bad.set_mode("game")
+    bad.set_oc_level(1)
+    o = bad.snapshot()["oc"]
+    assert o["applied"] == 0 and o["error"] == "admin"
+
+
+def test_nvml_clock_offset_struct_version():
+    import ctypes
+    s = gpuoc._new_offset()
+    assert ctypes.sizeof(s) == 24 and s.version == 24 | (1 << 24) and s.type == 0 and s.pstate == 0
+
+
+def test_locked_range_reports_locked():
+    class Lib:                       # драйвер говорит: диапазон 0..0
+        def nvmlInit_v2(self): return 0
+    oc = gpuoc.NvmlOC.__new__(gpuoc.NvmlOC)
+    oc.max_clock, oc.handle, oc.offset = 2100, 1, 0
+    oc.offset_range = lambda: (0, 0)
+    assert oc.apply(5) == (gpuoc.LOCKED, 0)
+
+
+def test_overlay_bar_metrics():
+    from gameboost.ui.overlay import bar_metrics
+    assert bar_metrics(1920, 1080)[0] == 14 and bar_metrics(2560, 1440)[0] == 18 and bar_metrics(3840, 2160)[0] == 27
+    assert bar_metrics(800, 600)[0] == 11
+
+
+def test_knob_locked_blinks_game(tmp_path):
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from gameboost.ui.pages import HomePage
+
+    class Ctl:
+        pass
+    import tests.ui_demo as demo
+    app_, win, ctl, procs, eng = demo.build(str(tmp_path))
+    win.refresh()
+    h = win.home
+    assert not h.knob.is_active()                     # режим авто: ручка неактивна
+    seen = []
+    h.blink = lambda b, **k: seen.append(b)
+    h.knob.locked_clicked.emit()
+    assert seen == [h.seg_buttons["game"]] and app is not None

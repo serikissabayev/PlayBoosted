@@ -1,0 +1,207 @@
+"""PlayBoosted: автоматическое переключение питания при запуске игр.
+
+Запуск:  python main.py [--minimized] [--dry-run] [--selftest]
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+import time
+from logging.handlers import RotatingFileHandler
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from gameboost.config import Store, data_dir  # noqa: E402
+from gameboost.engine import Engine  # noqa: E402
+from gameboost.gpu import create_monitor  # noqa: E402
+from gameboost.power import create_backend  # noqa: E402
+
+SOCKET_NAME = "PlayBoosted-single-instance"
+
+
+APP_ID = "PlayBoosted"
+
+
+def _register_app_id():
+    """Свой AppUserModelID: иконка на панели задач и имя/иконка в уведомлениях вместо python.exe и длинного ID."""
+    try:
+        import ctypes
+        import winreg
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\AppUserModelId\{APP_ID}")
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "PlayBoosted")
+        icon = data_dir() / "app_icon.png"
+        winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(icon))
+        winreg.CloseKey(key)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("gameboost").warning("AppUserModelID не зарегистрирован", exc_info=True)
+
+
+def _write_app_icon():
+    from gameboost.ui import icons
+    try:
+        icons.app_icon(256).pixmap(256, 256).save(str(data_dir() / "app_icon.png"))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def setup_logging():
+    h = RotatingFileHandler(data_dir() / "gameboost.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(h)
+
+    def hook(t, v, tb):
+        logging.getLogger("gameboost").critical("Необработанное исключение", exc_info=(t, v, tb))
+    sys.excepthook = hook
+
+
+def selftest(args) -> int:
+    """Проверка без окна: что видит программа на этом компьютере."""
+    from gameboost import scanner
+    print("=== PlayBoosted selftest ===")
+    print("Платформа:", sys.platform)
+    power = create_backend(args.dry_run)
+    print("Питание:", type(power).__name__)
+    print(power.diagnostics())
+    from gameboost.gpuoc import create_oc
+    oc = create_oc()
+    print("Разгон GPU:", type(oc).__name__, "|", oc.diagnostics() if hasattr(oc, "diagnostics") else (oc.vendor or "нет карты"))
+    gpu = create_monitor()
+    print("GPU-монитор:", type(gpu).__name__, "|", gpu.status)
+    if gpu.available:
+        gpu.sample()
+        time.sleep(2)
+        top = sorted(gpu.sample().items(), key=lambda x: -x[1])[:8]
+        print("Нагрузка 3D по PID:", top or "пусто (GPU простаивает)")
+    print("Скан игр…")
+    games = scanner.full_scan(lambda t: None)
+    for g in sorted(games, key=lambda g: g.name.lower()):
+        print(f"  [{g.source:6}] {g.name:40} {g.api:12} exe={len(g.exes)}")
+    print(f"Найдено игр: {len(games)}")
+    return 0
+
+
+def _main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--minimized", action="store_true", help="запуск сразу в трей")
+    ap.add_argument("--dry-run", action="store_true", help="не менять питание, только имитация")
+    ap.add_argument("--no-glass", action="store_true", help="выключить полупрозрачность окна")
+    ap.add_argument("--elevated", action="store_true", help="служебный: запуск после повышения прав")
+    ap.add_argument("--selftest", action="store_true", help="текстовая проверка без окна")
+    args = ap.parse_args()
+    setup_logging()
+    log = logging.getLogger("gameboost")
+
+    if args.selftest:
+        return selftest(args)
+
+    if args.elevated:
+        time.sleep(2.5)                  # дать старой копии закрыться и отпустить блокировку
+    from PyQt6.QtCore import QLockFile
+    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+    from PyQt6.QtWidgets import QApplication
+
+    if sys.platform == "win32":
+        _register_app_id()
+    app = QApplication(sys.argv)
+    app.setApplicationName("PlayBoosted")
+    app.setQuitOnLastWindowClosed(False)
+    from gameboost.power import mark_session_ending
+    try:
+        app.commitDataRequest.connect(lambda *_: mark_session_ending())   # sign out / shutdown / restart
+    except Exception:  # noqa: BLE001
+        pass
+
+    # один экземпляр: второй запуск лишь показывает окно первого
+    lock = QLockFile(str(data_dir() / "gameboost.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(100):
+        sock = QLocalSocket()
+        sock.connectToServer(SOCKET_NAME)
+        if sock.waitForConnected(500):
+            sock.write(b"show")
+            sock.waitForBytesWritten(500)
+        return 0
+
+    from gameboost.ui import icons
+    from gameboost.ui.controller import Controller
+    from gameboost.ui.main_window import MainWindow
+
+    icons.load_fonts()
+    app.setWindowIcon(icons.app_icon())
+    _write_app_icon()
+    store = Store()
+    from gameboost.i18n import set_language, tr
+    set_language(store.settings.language)
+    if args.no_glass:
+        store.settings.backdrop = "off"
+        store.save()
+    from gameboost.ui.fasttip import InstantTips
+    tips = InstantTips(app)
+    app.installEventFilter(tips)
+    power = create_backend(args.dry_run)
+    gpu = create_monitor()
+    from gameboost.gpuoc import create_oc
+    engine = Engine(store, power, gpu, oc=create_oc())
+    ctl = Controller(store, engine)
+    win = MainWindow(ctl, power)
+
+    QLocalServer.removeServer(SOCKET_NAME)
+    server = QLocalServer()
+    server.listen(SOCKET_NAME)
+
+    def on_conn():
+        c = server.nextPendingConnection()
+        if c:
+            c.readyRead.connect(win.show_window)
+    server.newConnection.connect(on_conn)
+
+    ctl.start()
+    app.aboutToQuit.connect(ctl.shutdown)
+    if args.dry_run:
+        engine._log(tr("ТЕСТОВЫЙ РЕЖИМ (--dry-run): питание не меняется"))
+
+    if not (args.minimized and win.tray is not None):
+        win.show()
+    from PyQt6.QtCore import QTimer
+    QTimer.singleShot(1500, ctl.maybe_autoscan)
+    log.info("PlayBoosted запущен")
+    code = app.exec()
+    lock.unlock()
+    return code
+
+
+def main() -> int:
+    """Любой сбой при старте показываем окном и пишем в файл, чтобы не было «мигнуло и пропало»."""
+    try:
+        return _main()
+    except SystemExit:
+        raise
+    except BaseException:  # noqa: BLE001
+        import traceback
+        tb = traceback.format_exc()
+        path = ""
+        try:
+            path = str(data_dir() / "startup_error.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(tb)
+        except Exception:  # noqa: BLE001
+            pass
+        print(tb, file=sys.stderr)
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    0, f"PlayBoosted failed to start / PlayBoosted не смог запуститься.\n\n{tb[-1500:]}\n\n{path}",
+                    "PlayBoosted: startup error", 0x10)
+            except Exception:  # noqa: BLE001
+                pass
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
