@@ -135,3 +135,37 @@ def test_knob_locked_blinks_game(tmp_path):
     h.blink = lambda b, **k: seen.append(b)
     h.knob.locked_clicked.emit()
     assert seen == [h.seg_buttons["game"]] and app is not None
+
+
+def test_energy_meter_accumulates_and_resets(tmp_path):
+    from gameboost import energy
+    t = [0.0]
+    st = Store(tmp_path / "cfg")
+    st.settings.tariff, st.settings.currency = 25.0, "T"
+    m = energy.EnergyMeter(st, clock=lambda: t[0])
+    sample = {"gpu": {"power": 88.0}, "cpu_power": 0.0 + 30.0, "bat_plugged": True}   # 12 + 88 + 30 = 130 W
+    for _ in range(3601):
+        m.add_sample(sample)
+        t[0] += 1.0
+    assert abs(m.total_wh - 130.0) < 0.5 and m.source == "estimate"
+    assert abs(m.cost() - 3.25) < 0.02                          # 0.13 кВт·ч * 25
+    t[0] += 100                                                 # сон: разрыв не считаем
+    m.add_sample(sample)
+    assert abs(m.total_wh - 130.0) < 0.5
+    assert Store(tmp_path / "cfg").settings.energy_wh > 0       # сохраняется на диск
+    m.reset()
+    assert m.total_wh == 0 and Store(tmp_path / "cfg").settings.energy_wh == 0
+
+
+def test_energy_battery_is_exact_and_overlay_line():
+    from gameboost import energy
+    w, src = energy.estimate_watts({"bat_watts": 41.5, "bat_charging": False, "bat_plugged": False})
+    assert (w, src) == (41.5, "battery")
+
+    class E:
+        watts, source, total_wh = 41.5, "battery", 2500.0
+
+        def cost(self):
+            return 62.5
+    text = " ".join(format_lines({}, {}, None, True, energy=E(), tariff=25, currency="T"))
+    assert "2.50" in text and "62.50 T" in text and "42" in text

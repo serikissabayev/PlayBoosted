@@ -9,7 +9,8 @@ from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from ..i18n import tr
 
 
-def format_lines(snap_oc: dict, data: dict, fps: float | None, fps_available: bool) -> list[str]:
+def format_lines(snap_oc: dict, data: dict, fps: float | None, fps_available: bool,
+                 energy=None, tariff: float = 0.0, currency: str = "") -> list[str]:
     """Строки оверлея. data — выборка Sensors.sample()."""
     g = (data or {}).get("gpu") or {}
     out = []
@@ -29,6 +30,15 @@ def format_lines(snap_oc: dict, data: dict, fps: float | None, fps_available: bo
         out.append(tr("Разгон") + f"  +{snap_oc['offset']} МГц")
     else:
         out.append(tr("Разгон") + "  " + tr("выкл"))
+    if energy is not None:
+        from ..energy import fmt_money
+        w = energy.watts
+        out.append(tr("Мощность") + "  " + (("" if energy.source == "battery" else "≈") + f"{w:.0f} Вт" if w is not None else "—"))
+        kwh = energy.total_wh / 1000.0
+        line = tr("Энергия") + f"  {kwh:.2f} " + tr("кВт·ч")
+        if tariff > 0:
+            line += "  " + fmt_money(energy.cost(), currency)
+        out.append(line)
     return out
 
 

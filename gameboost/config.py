@@ -94,6 +94,10 @@ class Settings:
     last_scan: float = 0.0            # unix-время последнего скана игр
     language: str = "auto"            # auto | ru | en
     backdrop: str = "aurora"          # aurora (встроенный градиент) | acrylic | mica | off
+    tariff: float = 0.0               # цена 1 кВт·ч, вводит пользователь
+    currency: str = ""                # обозначение валюты, например ₸, ₽, $
+    energy_wh: float = 0.0            # накоплено с последнего сброса
+    energy_since: str = ""            # дата последнего сброса (ISO)
     overlay: bool = False             # оверлей поверх игры: FPS, частоты, температуры
     oc_level: int = 0                 # разгон GPU: 0 выкл, 1 Low 3%, 2 Medium 5%, 3 High 7%, 4 Critical 10%
     ui_ver: int = 0                   # версия оформления; 0 = файл от старой сборки

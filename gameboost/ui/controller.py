@@ -43,6 +43,8 @@ class Controller(QObject):
     def __init__(self, store: Store, engine: Engine):
         super().__init__()
         self.store = store
+        from ..energy import EnergyMeter
+        self.energy = EnergyMeter(store)
         self.engine = engine
         self._stop = threading.Event()
         self._thread = threading.Thread(target=engine.run_loop, args=(self._stop,), daemon=True, name="engine")

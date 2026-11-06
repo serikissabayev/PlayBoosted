@@ -160,6 +160,8 @@ class Sensors:
         self._thread: threading.Thread | None = None
         self._extra: dict = {}
         self._extra_at = 0.0
+        self.interval = 1.0              # сек между замерами
+        self.gpu_enabled = True          # False: не будим дискретную видеокарту запросом nvidia-smi
 
     @property
     def running(self) -> bool:
@@ -178,7 +180,7 @@ class Sensors:
     def sample(self) -> dict:
         import psutil
         d: dict = {"ts": time.time()}
-        d["gpu"] = self._gpu_reader(self._smi)
+        d["gpu"] = self._gpu_reader(self._smi) if self.gpu_enabled else None
         d["cpu_util"] = psutil.cpu_percent(interval=None)
         d["cpu_clock"], d["cpu_clock_max"] = self._freq_reader()
         if time.time() - self._extra_at > 3:
@@ -207,4 +209,4 @@ class Sensors:
                 self.sample()
             except Exception:  # noqa: BLE001
                 log.exception("sensors")
-            self._stop.wait(1.0)
+            self._stop.wait(self.interval)

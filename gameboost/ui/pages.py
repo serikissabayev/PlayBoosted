@@ -695,6 +695,7 @@ class SettingsPage(QWidget):
             (tr("Период опроса, сек"), self._spin(s, "poll_interval", 1, 10),
              tr("Как часто программа проверяет запущенные процессы")),
         ]
+        v.addWidget(self._energy_section(s))
         sec = self._section(tr("Определение игр"), det)
         sec.layout().addWidget(_tip(self._check(s, "live_detect", tr("Ловить неизвестные игры по нагрузке на GPU")),
                                     tr("Если выключить, игровой режим включается только для игр из вашего списка")))
@@ -759,6 +760,66 @@ class SettingsPage(QWidget):
         sys_box.layout().addLayout(lang_row)
         v.addWidget(sys_box)
         v.addStretch(1)
+
+    def _energy_section(self, s):
+        tariff = QDoubleSpinBox()
+        tariff.setRange(0, 1_000_000)
+        tariff.setDecimals(2)
+        tariff.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        tariff.setValue(float(s.tariff))
+        tariff.setFixedWidth(110)
+
+        def set_tariff(x):
+            s.tariff = float(x)
+            self.ctl.store.save()
+            self._energy_text()
+        tariff.valueChanged.connect(set_tariff)
+        cur = QLineEdit(s.currency)
+        cur.setMaxLength(6)
+        cur.setFixedWidth(110)
+        cur.setPlaceholderText(tr("например ₸"))
+
+        def set_cur(t):
+            s.currency = t.strip()
+            self.ctl.store.save()
+            self._energy_text()
+        cur.textChanged.connect(set_cur)
+        sec = self._section(tr("Электричество"), [
+            (tr("Тариф за 1 кВт·ч"), tariff, tr("Цена одного киловатт-часа по вашему счёту за свет. 0: показывать только кВт·ч")),
+            (tr("Валюта"), cur, tr("Как подписывать сумму в оверлее и здесь: ₸, ₽, $, € или любое слово")),
+        ])
+        row = QHBoxLayout()
+        self.energy_lbl = _label("", "sub", True)
+        row.addWidget(self.energy_lbl, 1)
+        reset = QPushButton(tr("Сбросить счётчик"))
+        reset.setToolTip(tr("Обнулить накопленные кВт·ч и сумму. Отсчёт начнётся с сегодняшнего дня"))
+        reset.clicked.connect(self._energy_reset)
+        row.addWidget(reset)
+        sec.layout().addLayout(row)
+        note = _label(tr("От батареи считается по разряду батареи (точно). От сети это оценка: видеокарта, "
+                         "процессор и средняя мощность остальной платформы. Счётчик идёт, пока запущена программа."), "sub", True)
+        sec.layout().addWidget(note)
+        self._energy_timer = QTimer(self)
+        self._energy_timer.timeout.connect(self._energy_text)
+        self._energy_timer.start(2000)
+        self._energy_text()
+        return sec
+
+    def _energy_text(self):
+        from ..energy import fmt_money
+        e, s = self.ctl.energy, self.ctl.store.settings
+        txt = tr("Накоплено с {since}: {kwh} кВт·ч", since=s.energy_since or "—", kwh=f"{e.total_wh / 1000:.3f}")
+        if s.tariff > 0:
+            txt += "  =  " + fmt_money(e.cost(), s.currency)
+        if e.watts is not None:
+            txt += "   " + tr("(сейчас {w} Вт)", w=("" if e.source == "battery" else "≈") + f"{e.watts:.0f}")
+        self.energy_lbl.setText(txt)
+
+    def _energy_reset(self):
+        if dlg.confirm(self, tr("Сбросить счётчик"), tr("Обнулить накопленную энергию и сумму?"),
+                       tr("Сбросить"), tr("Отмена")):
+            self.ctl.energy.reset()
+            self._energy_text()
 
     def _section(self, title, rows):
         f = QFrame()

@@ -61,7 +61,6 @@ class MainWindow(QMainWindow):
         self._hotkey.pressed.connect(lambda: self.home.overlay_cb.toggle())
         self._hotkey.start()
         self._overlay = None
-        self._ov_sensors = None
         self._fps = None
 
     # ------------------------------------------------------------ построение интерфейса
@@ -271,6 +270,7 @@ class MainWindow(QMainWindow):
         self._quitting = True
         try:
             self._update_overlay({}, force_hide=True)     # прячет оверлей, гасит датчики и PresentMon
+            self.ctl.energy.flush()
             self._hotkey.stop()
         except Exception:  # noqa: BLE001
             pass
@@ -330,27 +330,42 @@ class MainWindow(QMainWindow):
         from .. import fps as fpsmod
         from ..sensors import Sensors
         from .overlay import OverlayWindow, format_lines
-        show = self.store.settings.overlay and not force_hide
+        sens = getattr(self, "_sensors_bg", None)
+        if force_hide:
+            if self._overlay is not None:
+                self._overlay.hide()
+            if self._fps is not None:
+                self._fps.stop()
+            if sens is not None:
+                sens.stop()
+            return
+        if sens is None:                          # общий сборщик: счётчик энергии работает всегда, оверлей берёт отсюда же
+            sens = self._sensors_bg = Sensors()
+        show = self.store.settings.overlay
+        sens.interval = 1.0 if show else 3.0
+        sens.gpu_enabled = show or bool(snap["tracked"]) or snap["setting"] == "game"   # без игры не будим дискретную GPU
+        if not sens.running:
+            sens.start()
+        d = sens.data or {}
+        if d.get("ts") and d["ts"] != getattr(self, "_energy_ts", None):
+            self._energy_ts = d["ts"]
+            self.ctl.energy.add_sample(d)
         if not show:
             if self._overlay is not None:
                 self._overlay.hide()
-            if self._ov_sensors is not None:
-                self._ov_sensors.stop()
             if self._fps is not None:
                 self._fps.stop()
             return
         if self._overlay is None:
             self._overlay = OverlayWindow()
-            self._ov_sensors = Sensors()
             self._fps = fpsmod.FpsMeter()
-        if not self._ov_sensors.running:
-            self._ov_sensors.start()
         if snap["tracked"]:
             self._fps.start(snap["tracked"][0]["pid"])
         else:
             self._fps.stop()
-        self._overlay.set_lines(format_lines(snap["oc"], self._ov_sensors.data or {}, self._fps.current(),
-                                             self._fps.available))
+        s = self.store.settings
+        self._overlay.set_lines(format_lines(snap["oc"], d, self._fps.current(), self._fps.available,
+                                             energy=self.ctl.energy, tariff=s.tariff, currency=s.currency))
         if not self._overlay.isVisible():
             self._overlay.show()
 
