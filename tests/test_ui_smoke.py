@@ -2,7 +2,7 @@ import os, sys, time, tempfile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(__file__))
 import pytest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox
 from ui_demo import build
 from test_scanner_store import fake_exe
 
@@ -23,7 +23,14 @@ def ui(tmp_path):
     win.show()
     app.processEvents()
     yield app, win, ctl, procs, eng
+    win.timer.stop()                       # иначе окна и потоки датчиков копятся от теста к тесту
+    win._update_overlay({}, force_hide=True)
+    win._hotkey.stop()
+    app.removeEventFilter(win._popups)
+    win._quitting = True
     win.close()
+    win.deleteLater()
+    app.processEvents()
 
 
 def test_games_page_counts_and_filter(ui):
@@ -82,7 +89,7 @@ def test_mode_buttons_drive_engine(ui):
 def test_settings_persist_and_reapply(ui):
     app, win, ctl, procs, eng = ui
     s = win.settings
-    spins = s.findChildren(__import__("PyQt6.QtWidgets", fromlist=["QSpinBox"]).QSpinBox)
+    spins = s.findChildren(__import__("PySide6.QtWidgets", fromlist=["QSpinBox"]).QSpinBox)
     spins[0].setValue(45)
     assert ctl.store.settings.quiet_cpu_ac == 45
     from gameboost.config import Store
@@ -187,7 +194,7 @@ def _row(win, name):
 
 
 def _click(row, objname):
-    [b for b in row.findChildren(__import__("PyQt6.QtWidgets", fromlist=["QPushButton"]).QPushButton)
+    [b for b in row.findChildren(__import__("PySide6.QtWidgets", fromlist=["QPushButton"]).QPushButton)
      if b.objectName() == objname][0].click()
 
 
@@ -233,8 +240,8 @@ def test_language_switch_live(ui):
 
 def test_instant_tooltip(ui):
     app, win, ctl, procs, eng = ui
-    from PyQt6.QtCore import QEvent
-    from PyQt6.QtWidgets import QToolTip
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QToolTip
     from gameboost.ui.fasttip import InstantTips
     f = InstantTips()
     f.eventFilter(win.home.seg_buttons['game'], QEvent(QEvent.Type.Enter))
@@ -259,8 +266,8 @@ def test_popup_glass_calls_dwm_on_windows(monkeypatch):
     calls = []
     monkeypatch.setattr(backdrop, "supported", lambda: True)
     monkeypatch.setattr(backdrop, "_set", lambda h, a, v: calls.append((a, v)) or True)
-    from PyQt6.QtWidgets import QMenu, QApplication
-    from PyQt6.QtCore import QEvent
+    from PySide6.QtWidgets import QMenu, QApplication
+    from PySide6.QtCore import QEvent
     app = QApplication.instance() or QApplication([])
     m = QMenu()
     f = backdrop.PopupGlass(None, lambda: True, lambda: "mica")

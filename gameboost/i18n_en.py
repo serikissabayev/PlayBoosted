@@ -324,4 +324,6 @@ EN = {
     'Сбросить': 'Reset',
     'Разгон GPU снят: видеокарта нагрелась до {t}°C (предел {lim}°C)': 'GPU overclock removed: the graphics card reached {t}°C (limit {lim}°C)',
     'Разгон снят из-за перегрева': 'Overclock removed due to overheating',
+    'Разгон повышает частоту видеокарты выше заводской. Возможны вылеты игр, зависания и перегрев, а гарантия производителя может не покрывать последствия. Разгон снимается при закрытии программы, при выходе из режима «Игра» и при нагреве до {lim}°C. Вы включаете его на свой риск. Продолжить?': 'Overclocking raises the graphics card clock above the factory value. Game crashes, freezes and overheating are possible, and the manufacturer warranty may not cover the consequences. The overclock is removed when the program closes, when you leave Game mode and when the card reaches {lim}°C. You enable it at your own risk. Continue?',
+    'Понимаю, включить': 'I understand, enable',
 }

@@ -15,7 +15,7 @@ LANGUAGES = ("ru", "en")
 def system_language() -> str:
     """Язык системы: русский (и близкие: украинский, белорусский, казахский) -> ru, иначе en."""
     try:
-        from PyQt6.QtCore import QLocale
+        from PySide6.QtCore import QLocale
         name = QLocale.system().name().lower()
     except Exception:  # noqa: BLE001
         import locale

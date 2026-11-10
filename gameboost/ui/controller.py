@@ -6,7 +6,7 @@ import os
 import threading
 import time
 
-from PyQt6.QtCore import QObject, QThread, pyqtSignal
+from PySide6.QtCore import QObject, QThread, Signal
 
 from .. import scanner
 from ..config import Game, Store, make_id
@@ -18,8 +18,8 @@ log = logging.getLogger("gameboost.ui")
 
 
 class ScanWorker(QThread):
-    progress = pyqtSignal(str)
-    done = pyqtSignal(list)
+    progress = Signal(str)
+    done = Signal(list)
 
     def __init__(self, fn, parent=None):
         super().__init__(parent)
@@ -35,10 +35,10 @@ class ScanWorker(QThread):
 
 
 class Controller(QObject):
-    games_changed = pyqtSignal()
-    scan_progress = pyqtSignal(str)
-    scan_state = pyqtSignal(bool)          # идёт ли скан
-    toast = pyqtSignal(str)
+    games_changed = Signal()
+    scan_progress = Signal(str)
+    scan_state = Signal(bool)          # идёт ли скан
+    toast = Signal(str)
 
     def __init__(self, store: Store, engine: Engine):
         super().__init__()

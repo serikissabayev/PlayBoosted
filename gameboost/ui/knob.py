@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import math
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
-from PyQt6.QtWidgets import QWidget
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import QWidget
 
 # углы от вертикали (по часовой): положение «выкл» и четыре уровня
 ANGLES = [-118.0, -57.0, -19.0, 19.0, 57.0]
@@ -13,8 +13,8 @@ COLORS = ["#6fae6a", "#c9ae4d", "#d08a4a", "#c76a64"]       # приглушён
 
 
 class OcKnob(QWidget):
-    level_requested = pyqtSignal(int)          # 0..4, пользователь повернул ручку
-    locked_clicked = pyqtSignal()              # нажали, когда ручка неактивна (не тот режим)
+    level_requested = Signal(int)          # 0..4, пользователь повернул ручку
+    locked_clicked = Signal()              # нажали, когда ручка неактивна (не тот режим)
 
     def __init__(self):
         super().__init__()

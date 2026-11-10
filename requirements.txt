@@ -1,4 +1,4 @@
-PyQt6>=6.6
+PySide6-Essentials>=6.6
 psutil>=5.9
 pefile>=2023.2.7
 pywin32>=306; sys_platform == "win32"

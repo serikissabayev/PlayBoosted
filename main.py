@@ -106,9 +106,9 @@ def _main() -> int:
 
     if args.elevated:
         time.sleep(2.5)                  # дать старой копии закрыться и отпустить блокировку
-    from PyQt6.QtCore import QLockFile
-    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtCore import QLockFile
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtWidgets import QApplication
 
     if sys.platform == "win32":
         _register_app_id()
@@ -172,9 +172,10 @@ def _main() -> int:
 
     if not (args.minimized and win.tray is not None):
         win.show()
-    from PyQt6.QtCore import QTimer
+    from PySide6.QtCore import QTimer
     QTimer.singleShot(1500, ctl.maybe_autoscan)
-    log.info("PlayBoosted запущен")
+    from gameboost.config import APP_VERSION
+    log.info("PlayBoosted %s запущен", APP_VERSION)
     code = app.exec()
     lock.unlock()
     return code

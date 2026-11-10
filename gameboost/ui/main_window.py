@@ -4,8 +4,8 @@ from __future__ import annotations
 import os
 import time
 
-from PyQt6.QtCore import QFileInfo, Qt, QTimer
-from PyQt6.QtWidgets import (QScrollArea, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
+from PySide6.QtCore import QFileInfo, Qt, QTimer
+from PySide6.QtWidgets import (QScrollArea, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
                              QMenu, QMessageBox, QPushButton, QStackedWidget, QSystemTrayIcon,
                              QVBoxLayout, QWidget)
 
@@ -38,6 +38,8 @@ class MainWindow(QMainWindow):
         self._toast_label: QLabel | None = None
         self._last_tray = None
         self._mode_actions: dict = {}
+        self._overlay = None
+        self._fps = None
 
         if backdrop.supported():
             self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)   # без этого Mica не видно
@@ -60,8 +62,6 @@ class MainWindow(QMainWindow):
         self._hotkey = GlobalHotkey()
         self._hotkey.pressed.connect(lambda: self.home.overlay_cb.toggle())
         self._hotkey.start()
-        self._overlay = None
-        self._fps = None
 
     # ------------------------------------------------------------ построение интерфейса
     def _build_ui(self, index: int = 0):
@@ -161,7 +161,7 @@ class MainWindow(QMainWindow):
         h.addWidget(rw, 1)
 
         self.home.mode_chosen.connect(ctl.engine.set_mode)
-        self.home.oc_changed.connect(ctl.engine.set_oc_level)
+        self.home.oc_changed.connect(self._oc_requested)
         self.home.overlay_cb.blockSignals(True)
         self.home.overlay_cb.setChecked(self.store.settings.overlay)
         self.home.overlay_cb.blockSignals(False)
@@ -319,6 +319,21 @@ class MainWindow(QMainWindow):
             self._offer_admin()
         for ev in self.ctl.engine.pop_unknown():
             self._ask_unknown(ev)
+
+    def _oc_requested(self, level: int):
+        """Первое включение разгона: один раз показываем риски и просим согласие."""
+        s = self.store.settings
+        if level > 0 and not s.oc_ack:
+            if not dlg.confirm(self, tr("Разгон GPU"),
+                               tr("Разгон повышает частоту видеокарты выше заводской. Возможны вылеты игр, зависания и "
+                                  "перегрев, а гарантия производителя может не покрывать последствия. Разгон снимается "
+                                  "при закрытии программы, при выходе из режима «Игра» и при нагреве до {lim}°C. "
+                                  "Вы включаете его на свой риск. Продолжить?", lim=87),
+                               tr("Понимаю, включить"), tr("Отмена")):
+                return
+            s.oc_ack = True
+            self.store.save()
+        self.ctl.engine.set_oc_level(level)
 
     def _overlay_toggled(self, on: bool):
         self.store.settings.overlay = on

@@ -2,9 +2,9 @@
 Видно над играми в оконном и безрамочном режиме (в «настоящем» полноэкранном Windows может его скрыть)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ..i18n import tr
 
@@ -70,7 +70,7 @@ class OverlayWindow(QWidget):
         self._geom = None
 
     def _fit_screen(self):
-        from PyQt6.QtGui import QGuiApplication
+        from PySide6.QtGui import QGuiApplication
         scr = QGuiApplication.primaryScreen()
         if scr is None:
             return
@@ -87,7 +87,7 @@ class OverlayWindow(QWidget):
         self.setGeometry(g.x(), g.y(), g.width(), h)
 
     def paintEvent(self, e):                     # noqa: N802
-        from PyQt6.QtGui import QColor, QPainter
+        from PySide6.QtGui import QColor, QPainter
         p = QPainter(self)
         p.setBrush(QColor(10, 12, 16, 150))
         p.setPen(Qt.PenStyle.NoPen)

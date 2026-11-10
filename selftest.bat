@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-set "VENV=%LOCALAPPDATA%\GameBoost\venv"
+set "VENV=%LOCALAPPDATA%\PlayBoosted\venv-pyside"
 if not exist "%VENV%\Scripts\python.exe" (
   echo Сначала запустите run.bat один раз, он поставит зависимости.
   pause

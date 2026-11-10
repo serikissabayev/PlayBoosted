@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 APP_NAME = "PlayBoosted"
+APP_VERSION = "1.0.0"
 
 DEFAULT_EXCLUSIONS = [
     # браузеры и веб-оболочки
@@ -99,6 +100,7 @@ class Settings:
     energy_wh: float = 0.0            # накоплено с последнего сброса
     energy_since: str = ""            # дата последнего сброса (ISO)
     overlay: bool = False             # оверлей поверх игры: FPS, частоты, температуры
+    oc_ack: bool = False              # пользователь один раз согласился с рисками разгона
     oc_level: int = 0                 # разгон GPU: 0 выкл, 1 Low 3%, 2 Medium 5%, 3 High 7%, 4 Critical 10%
     ui_ver: int = 0                   # версия оформления; 0 = файл от старой сборки
     # --- антидребезг мыши ---

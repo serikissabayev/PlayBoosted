@@ -41,8 +41,8 @@ def test_percent_to_offset():
 
 
 def test_knob_level_at():
-    from PyQt6.QtCore import QPointF
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtCore import QPointF
+    from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     from gameboost.ui.knob import ANGLES, OcKnob
     k = OcKnob()
@@ -120,7 +120,7 @@ def test_overlay_bar_metrics():
 
 
 def test_knob_locked_blinks_game(tmp_path):
-    from PyQt6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     from gameboost.ui.pages import HomePage
 

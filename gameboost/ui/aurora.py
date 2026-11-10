@@ -2,9 +2,9 @@
 Работает везде (Windows 10/11, Linux), не зависит от DWM и настроек прозрачности системы."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPixmap, QRadialGradient
-from PyQt6.QtWidgets import QWidget
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QRadialGradient
+from PySide6.QtWidgets import QWidget
 
 SCHEMES = {
     "dark": dict(base=(18, 20, 31), blobs=[((0.10, 0.12), 0.75, (66, 78, 168)),

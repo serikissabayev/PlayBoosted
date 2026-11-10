@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-set "VENV=%LOCALAPPDATA%\GameBoost\venv"
+set "VENV=%LOCALAPPDATA%\PlayBoosted\venv-pyside"
 echo === PlayBoosted: запуск с показом ошибок ===
 where py
 where python

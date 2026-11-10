@@ -1,9 +1,9 @@
 """Мгновенные подсказки: показываем toolTip сразу при наведении, без стандартной задержки Qt (около 0,7 с)."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QEvent, QObject
-from PyQt6.QtGui import QCursor
-from PyQt6.QtWidgets import QToolTip, QWidget
+from PySide6.QtCore import QEvent, QObject
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QToolTip, QWidget
 
 
 class InstantTips(QObject):

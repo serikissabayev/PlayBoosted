@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import time
 
-from PyQt6.QtCore import QTimer, Qt
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                              QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from ..i18n import tr

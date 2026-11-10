@@ -1,8 +1,8 @@
 """Вкладка «Монитор»: экранчик в стиле терминала с температурой, частотами и потреблением."""
 from __future__ import annotations
 
-from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
 from ..i18n import tr
 from ..sensors import Sensors
@@ -107,7 +107,7 @@ class MonitorPage(QWidget):
         sl.setContentsMargins(20, 16, 20, 16)
         self.text = QLabel()
         self.text.setObjectName("termText")
-        self.text.setTextFormat(__import__("PyQt6.QtCore", fromlist=["Qt"]).Qt.TextFormat.RichText)
+        self.text.setTextFormat(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.TextFormat.RichText)
         sl.addWidget(self.text)
         sl.addStretch(1)
         lay.addWidget(screen, 1)

@@ -5,7 +5,7 @@ import logging
 import sys
 import threading
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PySide6.QtCore import QObject, Signal
 
 log = logging.getLogger("gameboost.hotkey")
 
@@ -16,7 +16,7 @@ TEXT = "Ctrl+Shift+0"
 
 
 class GlobalHotkey(QObject):
-    pressed = pyqtSignal()
+    pressed = Signal()
 
     def __init__(self, mods: int = MOD_CONTROL | MOD_SHIFT, vk: int = VK_0):
         super().__init__()

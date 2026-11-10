@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
                              QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                              QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox,
                              QToolButton, QVBoxLayout, QWidget)
@@ -51,10 +51,10 @@ def _tip(widget, text: str):
 
 # ====================================================================== Главная
 class HomePage(QWidget):
-    mode_chosen = pyqtSignal(str)
-    oc_changed = pyqtSignal(int)
-    overlay_toggled = pyqtSignal(bool)
-    diagnostics_requested = pyqtSignal()
+    mode_chosen = Signal(str)
+    oc_changed = Signal(int)
+    overlay_toggled = Signal(bool)
+    diagnostics_requested = Signal()
 
     def __init__(self, ctl):
         super().__init__()
@@ -301,11 +301,11 @@ class HomePage(QWidget):
 
 # ====================================================================== Игры
 class GameCard(QFrame):
-    toggled = pyqtSignal(str, bool)
-    removed = pyqtSignal(str)
-    renamed = pyqtSignal(str)
-    open_folder = pyqtSignal(str)
-    profile_toggled = pyqtSignal(str)
+    toggled = Signal(str, bool)
+    removed = Signal(str)
+    renamed = Signal(str)
+    open_folder = Signal(str)
+    profile_toggled = Signal(str)
 
     W, H = 220, 236
 
@@ -658,9 +658,9 @@ class ExclusionsPage(QWidget):
 
 # ====================================================================== Настройки
 class SettingsPage(QWidget):
-    theme_changed = pyqtSignal(str)
-    backdrop_changed = pyqtSignal(str)
-    language_changed = pyqtSignal(str)
+    theme_changed = Signal(str)
+    backdrop_changed = Signal(str)
+    language_changed = Signal(str)
 
     def __init__(self, ctl):
         super().__init__()
@@ -761,6 +761,8 @@ class SettingsPage(QWidget):
         lang_row.addStretch(1)
         sys_box.layout().addLayout(lang_row)
         v.addWidget(sys_box)
+        from ..config import APP_VERSION
+        v.addWidget(_label(f"PlayBoosted {APP_VERSION}", "sub"))
         v.addStretch(1)
 
     def _energy_section(self, s):

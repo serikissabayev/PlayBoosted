@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import hashlib
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath,
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath,
                          QPen, QPixmap, QPolygonF)
 
 GREEN = QColor("#4caf2a")
@@ -199,7 +199,7 @@ def write_check_png(path: str) -> str:
 def load_fonts() -> str:
     """Подключает вшитый шрифт Inter (папка gameboost/ui/fonts). Возвращает имя семейства или ''."""
     from pathlib import Path
-    from PyQt6.QtGui import QFontDatabase
+    from PySide6.QtGui import QFontDatabase
     fam = ""
     for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
         i = QFontDatabase.addApplicationFont(str(f))

@@ -1,8 +1,8 @@
 """Диалоги: подтверждение и ввод текста."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
                              QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout)
 
 from ..i18n import tr
@@ -16,7 +16,7 @@ def confirm(parent, title: str, text: str, yes_text: str, no_text: str) -> bool:
     yes = box.addButton(yes_text, QMessageBox.ButtonRole.AcceptRole)
     box.addButton(no_text, QMessageBox.ButtonRole.RejectRole)
     box.exec()
-    return box.clickedButton() is yes
+    return box.clickedButton() == yes
 
 
 def ask_text(parent, title: str, label: str, text: str = "") -> tuple[bool, str]:
