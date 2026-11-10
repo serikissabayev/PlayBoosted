@@ -9,8 +9,8 @@ where python
 echo.
 if not exist "%VENV%\Scripts\python.exe" (
   echo Окружение ещё не создано, создаю...
-  py -3 -m venv "%VENV%"
-  if errorlevel 1 python -m venv "%VENV%"
+  py -3 -m venv "%VENV%" 2>nul
+  if not exist "%VENV%\Scripts\python.exe" python -m venv "%VENV%"
   "%VENV%\Scripts\python.exe" -m pip install -r requirements.txt
 )
 echo.

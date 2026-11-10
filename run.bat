@@ -4,8 +4,9 @@ setlocal
 cd /d "%~dp0"
 set "VENV=%LOCALAPPDATA%\PlayBoosted\venv-pyside"
 set "PY="
-where py >nul 2>nul && set "PY=py -3"
-if not defined PY ( where python >nul 2>nul && set "PY=python" )
+py -3 --version >nul 2>nul && set "PY=py -3"
+if not defined PY ( python --version >nul 2>nul && set "PY=python" )
+if not defined PY ( python3 --version >nul 2>nul && set "PY=python3" )
 if not defined PY (
   echo Python не найден. Установите его командой:  winget install Python.Python.3.12
   echo После установки запустите этот файл снова.
