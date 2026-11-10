@@ -1,0 +1,11 @@
+"InstallScript"
+{
+	"Run Process On Uninstall"
+	{
+		"PlayBoostedCleanup"
+		{
+			"Process 1"	"%INSTALLDIR%\\PlayBoosted.exe"
+			"Command 1"	"--cleanup"
+		}
+	}
+}

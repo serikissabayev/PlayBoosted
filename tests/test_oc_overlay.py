@@ -169,3 +169,40 @@ def test_energy_battery_is_exact_and_overlay_line():
             return 62.5
     text = " ".join(format_lines({}, {}, None, True, energy=E(), tariff=25, currency="T"))
     assert "2.50" in text and "62.50 T" in text and "42" in text
+
+
+def test_oc_removed_on_overheat(tmp_path):
+    oc = FakeOC()
+    oc.temp = 70
+    oc.temperature = lambda: oc.temp
+    eng = make_engine(tmp_path, oc)
+    eng.set_mode("game")
+    eng.set_oc_level(3)
+    assert eng.snapshot()["oc"]["applied"] == 3
+    oc.temp = gpuoc.TEMP_LIMIT_C
+    eng._sync_oc(2000.0)
+    o = eng.snapshot()["oc"]
+    assert o["applied"] == 0 and o["error"] == "hot" and o["level"] == 0 and oc.calls[-1] == "reset"
+    eng._sync_oc(3000.0)                               # сам обратно не включается
+    assert eng.snapshot()["oc"]["applied"] == 0
+    oc.temp = 60
+    eng.set_oc_level(1)                                # только вручную
+    assert eng.snapshot()["oc"]["applied"] == 1
+
+
+def test_cleanup_runs_every_step():
+    from gameboost import cleanup
+    from gameboost.power import DryRunPower
+
+    class Auto:
+        calls = []
+
+        def set_autostart(self, on):
+            self.calls.append(("auto", on))
+
+        def set_watchdog(self, on):
+            raise RuntimeError("нет планировщика")          # сбой одного шага не мешает остальным
+    oc, power, auto = FakeOC(), DryRunPower(), Auto()
+    done = cleanup.run(power=power, oc=oc, autostart=auto)
+    assert auto.calls == [("auto", False)] and "watchdog" not in done
+    assert oc.calls == ["reset"] and power.history[-1].name == "default" and power.history[-1].cpu_ac == 100

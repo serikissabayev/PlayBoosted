@@ -1,0 +1,22 @@
+PlayBoosted: сторонние компоненты / third-party components
+
+Qt for Python (PySide6) and Qt 6      LGPL-3.0    https://doc.qt.io/qtforpython-6/licenses.html
+    Copyright (C) The Qt Company Ltd. Библиотеки Qt лежат отдельными файлами в папке lib и могут быть заменены
+    пользователем на свою сборку той же версии. Исходный код Qt: https://download.qt.io/official_releases/
+    The Qt libraries are shipped as separate files in the lib folder and can be replaced by the user.
+psutil                                BSD-3-Clause  https://github.com/giampaolo/psutil
+    Copyright (c) 2009, Jay Loden, Dave Daeschler, Giampaolo Rodola
+pefile                                MIT           https://github.com/erocarrera/pefile
+    Copyright (c) 2004-2024 Ero Carrera
+pywin32                               PSF-2.0       https://github.com/mhammond/pywin32
+    Copyright (c) Mark Hammond and contributors
+Python                                PSF-2.0       https://docs.python.org/3/license.html
+PyInstaller bootloader                GPL-2.0 with bootloader exception  https://pyinstaller.org/en/stable/license.html
+Inter font                            SIL OFL 1.1   https://github.com/rsms/inter   (lib/gameboost/ui/fonts/Inter-LICENSE.txt)
+    Copyright (c) 2016 The Inter Project Authors
+PresentMon (если положен рядом / if bundled)   MIT   https://github.com/GameTechDev/PresentMon
+    Copyright (C) Intel Corporation
+
+Полные тексты лицензий: по ссылкам выше; тексты LGPL-3.0 и GPL-3.0 приложить к поставке файлами LGPL-3.0.txt и GPL-3.0.txt
+(https://www.gnu.org/licenses/lgpl-3.0.txt, https://www.gnu.org/licenses/gpl-3.0.txt).
+Все товарные знаки (Steam, NVIDIA, AMD, Intel, Windows и другие) принадлежат их владельцам.

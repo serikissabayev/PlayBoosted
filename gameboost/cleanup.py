@@ -1,0 +1,48 @@
+"""Полная уборка следов в системе: `PlayBoosted.exe --cleanup`.
+
+Вызывается при удалении (Steam: installscript.vdf, блок Run Process On Uninstall; установщик Inno: UninstallRun).
+Снимает автозапуск и задачу планировщика, возвращает обычный режим питания и 100% процессора,
+сбрасывает разгон GPU, удаляет запись имени приложения для уведомлений. Настройки пользователя не трогает.
+"""
+from __future__ import annotations
+
+import logging
+import sys
+
+log = logging.getLogger("gameboost.cleanup")
+
+
+def run(power=None, oc=None, autostart=None) -> list[str]:
+    """Возвращает список выполненных шагов (для журнала и тестов). Каждый шаг независим: сбой одного не мешает остальным."""
+    done: list[str] = []
+    if autostart is None:
+        from . import autostart
+    for name, fn in (("autostart", lambda: autostart.set_autostart(False)),
+                     ("watchdog", lambda: autostart.set_watchdog(False))):
+        try:
+            fn()
+            done.append(name)
+        except Exception:  # noqa: BLE001
+            log.exception("cleanup %s", name)
+    try:
+        if oc is None:
+            from .gpuoc import create_oc
+            oc = create_oc()
+        oc.reset()
+        done.append("oc")
+    except Exception:  # noqa: BLE001
+        log.exception("cleanup oc")
+    try:
+        from .power import OVERLAY_BALANCED, Profile, create_backend
+        (power or create_backend(False)).apply(Profile("default", OVERLAY_BALANCED, 100, 100))
+        done.append("power")
+    except Exception:  # noqa: BLE001
+        log.exception("cleanup power")
+    if sys.platform == "win32":
+        try:
+            import winreg
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\AppUserModelId\PlayBoosted")
+            done.append("appid")
+        except OSError:
+            pass
+    return done

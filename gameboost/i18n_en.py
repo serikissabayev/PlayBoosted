@@ -322,4 +322,6 @@ EN = {
     '(сейчас {w} Вт)': '(now {w} W)',
     'Обнулить накопленную энергию и сумму?': 'Clear the accumulated energy and amount?',
     'Сбросить': 'Reset',
+    'Разгон GPU снят: видеокарта нагрелась до {t}°C (предел {lim}°C)': 'GPU overclock removed: the graphics card reached {t}°C (limit {lim}°C)',
+    'Разгон снят из-за перегрева': 'Overclock removed due to overheating',
 }

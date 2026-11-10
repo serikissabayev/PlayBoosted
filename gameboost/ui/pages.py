@@ -250,6 +250,8 @@ class HomePage(QWidget):
             txt = tr("Разгон GPU: выберите режим «Игра»")
         elif oc["error"] == "admin":
             txt = tr("Нужны права администратора")
+        elif oc["error"] == "hot":
+            txt = tr("Разгон снят из-за перегрева")
         elif oc["error"] in ("locked", "unsupported"):
             txt = tr("Эта видеокарта не даёт менять частоту")
         elif oc["error"]:

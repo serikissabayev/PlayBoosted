@@ -91,6 +91,7 @@ def _main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="не менять питание, только имитация")
     ap.add_argument("--no-glass", action="store_true", help="выключить полупрозрачность окна")
     ap.add_argument("--elevated", action="store_true", help="служебный: запуск после повышения прав")
+    ap.add_argument("--cleanup", action="store_true", help="убрать автозапуск, вернуть питание и выйти (для удаления программы)")
     ap.add_argument("--selftest", action="store_true", help="текстовая проверка без окна")
     args = ap.parse_args()
     setup_logging()
@@ -98,6 +99,10 @@ def _main() -> int:
 
     if args.selftest:
         return selftest(args)
+    if args.cleanup:
+        from gameboost import cleanup
+        log.info("cleanup: %s", cleanup.run())
+        return 0
 
     if args.elevated:
         time.sleep(2.5)                  # дать старой копии закрыться и отпустить блокировку

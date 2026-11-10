@@ -19,14 +19,15 @@ if not exist "%VENV%\Scripts\python.exe" (
 )
 echo Собираю PlayBoosted.exe, это займёт 1-3 минуты...
 "%VENV%\Scripts\python.exe" -m pip install pyinstaller || goto :err
-"%VENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onefile --name PlayBoosted --icon "%~dp0icon.ico" --add-data "gameboost\ui\fonts;gameboost\ui\fonts" ^
+"%VENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --contents-directory lib --name PlayBoosted --icon "%~dp0icon.ico" --add-data "gameboost\ui\fonts;gameboost\ui\fonts" ^
   --hidden-import win32pdh --hidden-import win32api --hidden-import pywintypes main.py || goto :err
-copy /y "dist\PlayBoosted.exe" "%~dp0PlayBoosted.exe" >nul
+copy /y "legal\*.txt" "dist\PlayBoosted\" >nul
+copy /y "steam\installscript.vdf" "dist\PlayBoosted\" >nul
 rmdir /s /q build 2>nul
 echo.
 echo ==============================================
-echo  Готово: PlayBoosted.exe лежит рядом с этим файлом.
-echo  Python и папка проекта больше не нужны.
+echo  Готово: папка dist\PlayBoosted (PlayBoosted.exe и lib).
+echo  Эту папку целиком заливают в Steam и из неё собирается установщик.
 echo ==============================================
 pause
 exit /b 0

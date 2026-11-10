@@ -14,6 +14,7 @@ log = logging.getLogger("gameboost.oc")
 
 LEVEL_PERCENT = {0: 0, 1: 3, 2: 5, 3: 7, 4: 10}
 LEVEL_NAMES = {0: "Off", 1: "Low", 2: "Medium", 3: "High", 4: "Critical"}
+TEMP_LIMIT_C = 87               # выше этой температуры разгон снимается сам
 STEP_MHZ = 15                  # шаг смещения у видеокарт NVIDIA
 
 # коды результата
@@ -156,6 +157,15 @@ class NvmlOC:
             self.offset = 0
         except Exception:  # noqa: BLE001
             log.exception("oc reset")
+
+    def temperature(self) -> int | None:
+        """Температура ядра GPU, °C (для предохранителя разгона)."""
+        ct = self._c()
+        t = ct.c_uint()
+        fn = getattr(self.lib, "nvmlDeviceGetTemperature", None)
+        if fn is not None and self.handle is not None and fn(self.handle, 0, ct.byref(t)) == 0:
+            return int(t.value)
+        return None
 
     def diagnostics(self) -> str:
         rng = self.offset_range()

@@ -1,0 +1,15 @@
+PlayBoosted: политика конфиденциальности / Privacy Policy
+
+Программа не собирает и не отправляет никаких данных. В ней нет сетевого кода, телеметрии, рекламы и учётных записей.
+The software collects and sends no data. It has no network code, telemetry, ads or accounts.
+
+Что читается на вашем компьютере и остаётся на нём:
+What is read on your computer and stays on it:
+- список запущенных программ и их нагрузка на видеокарту (чтобы определить игру) / running programs and their GPU load;
+- список установленных игр из папок и реестра магазинов игр / installed games from store folders and registry;
+- показания датчиков: частоты, температуры, мощность, заряд батареи / sensor readings.
+
+Где хранятся настройки / Where settings are stored: %APPDATA%\PlayBoosted (список игр, исключения, тариф, счётчик энергии, журнал).
+Удалить всё / To delete everything: удалите эту папку / delete that folder.
+
+Контакт / Contact: <email>

@@ -3,12 +3,12 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
-rem 1. Нужен готовый PlayBoosted.exe, при необходимости соберём
-if not exist "PlayBoosted.exe" (
+rem 1. Нужна готовая папка dist\PlayBoosted, при необходимости соберём
+if not exist "dist\PlayBoosted\PlayBoosted.exe" (
   echo PlayBoosted.exe не найден, собираю...
   call build_exe.bat
 )
-if not exist "PlayBoosted.exe" (
+if not exist "dist\PlayBoosted\PlayBoosted.exe" (
   echo Не удалось получить PlayBoosted.exe
   pause
   exit /b 1

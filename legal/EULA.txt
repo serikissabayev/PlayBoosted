@@ -1,0 +1,28 @@
+PlayBoosted: лицензионное соглашение (черновик, перед релизом показать юристу)
+PlayBoosted End User License Agreement (draft, have a lawyer review before release)
+
+1. Лицензия. Вам даётся неисключительное право пользоваться программой на ваших устройствах. Перепродажа и распространение копий запрещены.
+   License. You get a non-exclusive right to use the software on your devices. Reselling or redistributing copies is not allowed.
+
+2. Что делает программа. Меняет режим питания Windows и предел загрузки процессора, по вашему включению ставит автозапуск,
+   фильтрует дребезг кнопок мыши, показывает оверлей, по вашему включению меняет частоту видеокарты (разгон).
+   What it does. Changes the Windows power mode and processor limit, optionally starts with Windows, filters mouse button
+   chatter, shows an overlay, and optionally changes the graphics card clock (overclocking).
+
+3. Разгон на ваш риск. Разгон видеокарты может вызвать нестабильность, перегрев, потерю данных и отказ оборудования и может
+   лишить вас гарантии производителя. Вы включаете его сами и сами несёте ответственность за последствия.
+   Overclocking is at your own risk. It may cause instability, overheating, data loss or hardware failure and may void the
+   manufacturer warranty. You enable it yourself and bear the consequences.
+
+4. Игры с античитом. Фильтр мыши использует стандартный перехват ввода Windows. Отдельные античиты могут относиться к таким
+   программам настороженно. По умолчанию фильтр выключен. Ответственность за использование в сетевых играх лежит на вас.
+   Anti-cheat. The mouse filter uses a standard Windows input hook. Some anti-cheat systems may treat such software with
+   suspicion. The filter is off by default. Use in online games is your responsibility.
+
+5. Без гарантий. Программа предоставляется «как есть». В пределах, разрешённых законом, автор не отвечает за убытки.
+   No warranty. The software is provided "as is". To the extent permitted by law, the author is not liable for damages.
+
+6. Сторонние компоненты перечислены в THIRD_PARTY_LICENSES.txt.
+   Third-party components are listed in THIRD_PARTY_LICENSES.txt.
+
+Автор / Author: <ФИО или название, контакт>

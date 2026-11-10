@@ -41,7 +41,7 @@ Name: "autostart"; Description: "Запускать PlayBoosted вместе с 
 Name: "desktopicon"; Description: "Создать значок на рабочем столе"; Flags: unchecked
 
 [Files]
-Source: "..\PlayBoosted.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\PlayBoosted\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "installscript.vdf"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -59,6 +59,7 @@ Filename: "{app}\{#AppExe}"; Description: "Запустить PlayBoosted"; Flag
 [UninstallRun]
 ; При удалении: закрыть программу, убрать автозапуск и задачу планировщика (если включали «Автоперезапуск»)
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"
+Filename: "{app}\{#AppExe}"; Parameters: "--cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "Cleanup"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN PlayBoostedWatchdog /F"; Flags: runhidden; RunOnceId: "DelTask"
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v PlayBoosted /f"; Flags: runhidden; RunOnceId: "DelRun"
 
@@ -81,7 +82,9 @@ begin
       if MsgBox('Удалить также настройки и список игр PlayBoosted?' + #13#10 +
                 'Если планируете поставить программу снова, лучше оставить.',
                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
         DelTree(ExpandConstant('{userappdata}\PlayBoosted'), True, True, True);
         DelTree(ExpandConstant('{userappdata}\GameBoost'), True, True, True);
+      end;
   end;
 end;

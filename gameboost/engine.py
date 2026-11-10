@@ -332,6 +332,19 @@ class Engine:
         self.oc_offset = 0
 
     def _sync_oc(self, now: float) -> None:
+        if self.oc_applied:                          # предохранитель: перегрев снимает разгон до ручного включения
+            try:
+                t = self.oc.temperature() if hasattr(self.oc, "temperature") else None
+            except Exception:  # noqa: BLE001
+                t = None
+            if t is not None and t >= gpuoc.TEMP_LIMIT_C:
+                self._oc_off(log_it=False)
+                self.oc_level = 0
+                self.store.settings.oc_level = 0
+                self.store.save()
+                self.oc_error = "hot"
+                self._log(tr("Разгон GPU снят: видеокарта нагрелась до {t}°C (предел {lim}°C)", t=t, lim=gpuoc.TEMP_LIMIT_C))
+                return
         want = self.want_oc()
         if want == self.oc_applied:
             return
