@@ -34,6 +34,8 @@ if errorlevel 1 goto :err
 if errorlevel 1 goto :err
 copy /y "legal\*.txt" "dist\PlayBoosted\" >nul
 copy /y "steam\installscript.vdf" "dist\PlayBoosted\" >nul
+copy /y "tools\PresentMon*.exe" "dist\PlayBoosted\" >nul 2>nul
+if not exist "dist\PlayBoosted\PresentMon*.exe" echo NOTE: tools\PresentMon.exe not found, FPS overlay will show a dash. See tools\README.txt
 rmdir /s /q build 2>nul
 echo.
 echo ==============================================
