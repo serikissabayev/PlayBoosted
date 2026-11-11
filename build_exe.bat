@@ -9,7 +9,7 @@ if not defined PY ( python --version >nul 2>nul && set "PY=python" )
 if not defined PY ( python3 --version >nul 2>nul && set "PY=python3" )
 if not defined PY ( if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Python312\python.exe" )
 if not defined PY (
-  echo Python не найден. Установите его:  запустите install_python.bat (или python.org, галочка Add to PATH)
+  echo Python не найден. Установите его:  скачайте Python 3.12 или новее с python.org и отметьте Add python.exe to PATH
   pause
   exit /b 1
 )
