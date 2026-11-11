@@ -74,7 +74,6 @@ class MousePage(QWidget):
             sp.setRange(0, 300)
             sp.setSuffix(tr(" мс"))
             sp.setValue(getattr(s, f"mouse_{key}_ms"))
-            sp.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
             sp.setFixedWidth(110)
             sp.setMinimumHeight(36)
             sp.valueChanged.connect(lambda v, k=key: self._thr(k, v))

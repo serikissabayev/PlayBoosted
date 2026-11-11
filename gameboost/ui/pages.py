@@ -769,7 +769,6 @@ class SettingsPage(QWidget):
         tariff = QDoubleSpinBox()
         tariff.setRange(0, 1_000_000)
         tariff.setDecimals(2)
-        tariff.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         tariff.setValue(float(s.tariff))
         tariff.setFixedWidth(110)
 
@@ -849,7 +848,6 @@ class SettingsPage(QWidget):
         else:
             w = QSpinBox()
         w.setRange(lo, hi)
-        w.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         w.setValue(val)
         w.setFixedWidth(110)
 

@@ -108,9 +108,11 @@ QToolButton:hover {{ background: {p['hover']}; }}
 QToolButton::menu-indicator {{ image: none; }}
 
 QSpinBox, QDoubleSpinBox {{ min-height: 20px; }}
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0px; border: none; }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {p['input']}; border: 1px solid {p['border']};
         border-radius: 8px; padding: 8px 10px; selection-background-color: {p['muted']}; selection-color: {p['text']}; }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {p['primary']}; }}
+QAbstractSpinBox QLineEdit, QComboBox QLineEdit {{ background: transparent; border: none; padding: 0 0 0 6px; margin: 0; }}
 QComboBoxPrivateContainer {{ background: transparent; border: none; }}
 QComboBox QAbstractItemView {{ background: {p['popup']}; border: 1px solid {p['border']}; selection-background-color: {p['muted']};
         selection-color: {p['text']}; }}

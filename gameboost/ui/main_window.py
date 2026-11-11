@@ -31,7 +31,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("PlayBoosted")
         self.setWindowIcon(icons.app_icon())
         self.resize(1080, 720)
-        self.setMinimumSize(860, 560)
+        self.setMinimumSize(980, 600)
         self.setAcceptDrops(True)
         self._quitting = False
         self._asking = False
