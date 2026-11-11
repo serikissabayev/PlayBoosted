@@ -1,51 +1,42 @@
 @echo off
-chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
-
-rem 1. Нужна готовая папка dist\PlayBoosted, при необходимости соберём
-if not exist "dist\PlayBoosted\PlayBoosted.exe" (
-  echo PlayBoosted.exe не найден, собираю...
-  call build_exe.bat
-)
-if not exist "dist\PlayBoosted\PlayBoosted.exe" (
-  echo Не удалось получить PlayBoosted.exe
-  pause
-  exit /b 1
-)
-
-rem 2. Ищем компилятор Inno Setup
+if exist "dist\PlayBoosted\PlayBoosted.exe" goto :built
+echo PlayBoosted.exe not found, building...
+call build_exe.bat
+:built
+if exist "dist\PlayBoosted\PlayBoosted.exe" goto :findiscc
+echo Could not get PlayBoosted.exe
+pause
+exit /b 1
+:findiscc
 call :find
-if not defined ISCC (
-  echo Inno Setup не найден, ставлю через winget...
-  winget install -e --id JRSoftware.InnoSetup --accept-source-agreements --accept-package-agreements
-  call :find
-)
-if not defined ISCC (
-  echo.
-  echo Не удалось найти Inno Setup. Скачайте его вручную: https://jrsoftware.org/isdl.php
-  echo Установите и запустите этот файл снова.
-  pause
-  exit /b 1
-)
-
-rem 3. Собираем установщик
-echo Собираю установщик...
-"%ISCC%" "installer\PlayBoosted.iss" || goto :err
+if defined ISCC goto :compile
+echo Inno Setup not found, trying winget...
+winget install -e --id JRSoftware.InnoSetup --accept-source-agreements --accept-package-agreements
+call :find
+if defined ISCC goto :compile
+echo.
+echo Inno Setup not found. Download it from https://jrsoftware.org/isdl.php
+echo Install it and run this file again.
+pause
+exit /b 1
+:compile
+echo Building installer...
+"%ISCC%" "installer\PlayBoosted.iss"
+if errorlevel 1 goto :err
 copy /y "installer\Output\PlayBoosted-Setup.exe" "%~dp0PlayBoosted-Setup.exe" >nul
 echo.
 echo ==============================================
-echo  Готово: PlayBoosted-Setup.exe лежит рядом с этим файлом.
+echo  DONE: PlayBoosted-Setup.exe is next to this file
 echo ==============================================
 pause
 exit /b 0
-
 :err
 echo.
-echo Сборка установщика не удалась. Пришлите текст ошибки выше.
+echo [ERROR] Installer build failed. See messages above.
 pause
 exit /b 1
-
 :find
 set "ISCC="
 if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"

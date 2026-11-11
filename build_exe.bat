@@ -1,40 +1,48 @@
 @echo off
-chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 set "VENV=%LOCALAPPDATA%\PlayBoosted\venv-pyside"
 set "PY="
-py -3 --version >nul 2>nul && set "PY=py -3"
-if not defined PY ( python --version >nul 2>nul && set "PY=python" )
-if not defined PY ( python3 --version >nul 2>nul && set "PY=python3" )
-if not defined PY ( if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Python312\python.exe" )
-if not defined PY (
-  echo Python не найден. Установите его:  скачайте Python 3.12 или новее с python.org и отметьте Add python.exe to PATH
-  pause
-  exit /b 1
-)
-if not exist "%VENV%\Scripts\python.exe" (
-  echo Создаю окружение и ставлю зависимости...
-  %PY% -m venv "%VENV%" || goto :err
-  "%VENV%\Scripts\python.exe" -m pip install --upgrade pip >nul
-  "%VENV%\Scripts\python.exe" -m pip install -r requirements.txt || goto :err
-)
-echo Собираю PlayBoosted.exe, это займёт 1-3 минуты...
-"%VENV%\Scripts\python.exe" -m pip install pyinstaller || goto :err
-"%VENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --contents-directory lib --name PlayBoosted --icon "%~dp0icon.ico" --add-data "gameboost\ui\fonts;gameboost\ui\fonts" ^
-  --hidden-import win32pdh --hidden-import win32api --hidden-import pywintypes main.py || goto :err
+py -3 --version >nul 2>nul
+if not errorlevel 1 set "PY=py -3"
+if defined PY goto :havepy
+python --version >nul 2>nul
+if not errorlevel 1 set "PY=python"
+if defined PY goto :havepy
+for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do if exist "%%D\python.exe" set PY="%%D\python.exe"
+if defined PY goto :havepy
+echo.
+echo [ERROR] Python not found.
+echo Install Python 3.12 or newer from https://www.python.org/downloads/windows/
+echo and tick "Add python.exe to PATH". Then open a NEW window and run this file again.
+pause
+exit /b 1
+:havepy
+echo Using Python: %PY%
+if exist "%VENV%\Scripts\python.exe" goto :venvok
+echo Creating environment and installing dependencies, please wait...
+%PY% -m venv "%VENV%"
+if errorlevel 1 goto :err
+"%VENV%\Scripts\python.exe" -m pip install --upgrade pip >nul
+"%VENV%\Scripts\python.exe" -m pip install -r requirements.txt
+if errorlevel 1 goto :err
+:venvok
+echo Building PlayBoosted.exe, this takes 1-3 minutes...
+"%VENV%\Scripts\python.exe" -m pip install pyinstaller
+if errorlevel 1 goto :err
+"%VENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --contents-directory lib --name PlayBoosted --icon "%~dp0icon.ico" --add-data "gameboost\ui\fonts;gameboost\ui\fonts" --hidden-import win32pdh --hidden-import win32api --hidden-import pywintypes main.py
+if errorlevel 1 goto :err
 copy /y "legal\*.txt" "dist\PlayBoosted\" >nul
 copy /y "steam\installscript.vdf" "dist\PlayBoosted\" >nul
 rmdir /s /q build 2>nul
 echo.
 echo ==============================================
-echo  Готово: папка dist\PlayBoosted (PlayBoosted.exe и lib).
-echo  Эту папку целиком заливают в Steam и из неё собирается установщик.
+echo  DONE: folder dist\PlayBoosted (PlayBoosted.exe and lib)
 echo ==============================================
 pause
 exit /b 0
 :err
 echo.
-echo Сборка не удалась. Проверьте интернет и попробуйте снова.
+echo [ERROR] Build failed. Read the messages above (check internet, Python version).
 pause
 exit /b 1

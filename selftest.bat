@@ -1,15 +1,14 @@
 @echo off
-chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 set "VENV=%LOCALAPPDATA%\PlayBoosted\venv-pyside"
-if not exist "%VENV%\Scripts\python.exe" (
-  echo Сначала запустите run.bat один раз, он поставит зависимости.
-  pause
-  exit /b 1
-)
+if exist "%VENV%\Scripts\python.exe" goto :ok
+echo Run run.bat once first, it installs dependencies.
+pause
+exit /b 1
+:ok
 "%VENV%\Scripts\python.exe" -X utf8 main.py --selftest --dry-run > "%~dp0selftest.txt" 2>&1
 type "%~dp0selftest.txt"
 echo.
-echo Результат сохранён в selftest.txt
+echo Result saved to selftest.txt
 pause
