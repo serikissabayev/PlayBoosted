@@ -228,7 +228,10 @@ class WinHookBackend:
     def stop(self):
         if self._thread and self._thread.is_alive() and self._tid:
             import ctypes
-            ctypes.WinDLL("user32").PostThreadMessageW(self._tid, self.WM_QUIT, 0, 0)
+            try:
+                ctypes.WinDLL("user32").PostThreadMessageW(self._tid, self.WM_QUIT, 0, 0)
+            except (AttributeError, OSError):      # поток уже сам завершился или не Windows
+                pass
             self._thread.join(timeout=2)
         self._thread = None
 

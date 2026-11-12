@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PlayBoosted
+GenericName=Game power mode
+Comment=Switches power mode for games, shows GPU/CPU sensors and an FPS overlay
+Exec=playboosted %U
+Icon=playboosted
+Terminal=false
+Categories=Utility;Game;
+StartupWMClass=PlayBoosted
+Keywords=game;gaming;power;gpu;overlay;

@@ -1,6 +1,8 @@
 import os, sys, time, tempfile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(__file__))
+import os
+
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from ui_demo import build
@@ -115,7 +117,7 @@ def test_exclusions_page(ui):
     app, win, ctl, procs, eng = ui
     win.excl.edit.setText("MyRender")
     win.excl.add()
-    assert ctl.store.is_excluded("myrender.exe")
+    assert ctl.store.is_excluded("myrender.exe" if os.name == "nt" else "myrender")
 
 
 def test_unknown_event_flows_from_engine(ui):

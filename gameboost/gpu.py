@@ -169,11 +169,36 @@ class NvidiaSmiGpuMonitor(GpuMonitor):
         return res
 
 
+class DrmGpuMonitor(GpuMonitor):
+    """Linux, AMD/Intel: нагрузка 3D-движка по процессам из /proc/PID/fdinfo (ядро 5.19+)."""
+
+    def __init__(self):
+        from . import linux
+        self._s = linux.DrmFdinfoSampler()
+        if not linux._amd_cards("/sys/class/drm") and not self._has_intel():
+            raise RuntimeError(tr("драйвер DRM без fdinfo"))
+        self.available = True
+        self._skey = "DRM fdinfo"
+
+    @staticmethod
+    def _has_intel() -> bool:
+        from . import linux
+        import glob
+        return any((linux.read_text(d + "/vendor") or "") == "0x8086" for d in glob.glob("/sys/class/drm/card[0-9]*/device"))
+
+    def sample(self):
+        return self._s.sample()
+
+
 def create_monitor() -> GpuMonitor:
-    if sys.platform != "win32":
+    if sys.platform.startswith("linux"):
+        order = (NvidiaSmiGpuMonitor, DrmGpuMonitor)
+    elif sys.platform == "win32":
+        order = (PdhGpuMonitor, NvidiaSmiGpuMonitor)
+    else:
         return NullGpuMonitor()
     errors = []
-    for cls in (PdhGpuMonitor, NvidiaSmiGpuMonitor):
+    for cls in order:
         try:
             return cls()
         except Exception as e:  # noqa: BLE001

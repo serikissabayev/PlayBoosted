@@ -32,11 +32,23 @@ DEFAULT_EXCLUSIONS = [
 ]
 
 
+# Linux: имена процессов (psutil обрезает их до 15 символов), которые не считаются играми
+LINUX_EXCLUSIONS = [
+    "firefox", "firefox-bin", "firefox-esr", "chrome", "chromium", "chromium-browse", "brave", "brave-browser",
+    "opera", "vivaldi-bin", "microsoft-edge", "gnome-shell", "xorg", "xwayland", "plasmashell", "kwin_x11",
+    "kwin_wayland", "mutter", "nautilus", "gnome-terminal-", "konsole", "code", "slack", "discord", "telegram-deskto",
+    "zoom", "teams-for-linux", "obs", "vlc", "mpv", "blender", "gimp", "thunderbird", "soffice.bin", "evince",
+    "steamwebhelper", "steam", "gamescope", "pipewire", "wireplumber", "pulseaudio", "ollama", "lm-studio",
+    "python", "python3", "playboosted", "snapd", "packagekitd", "tracker-miner-f",
+]
+if os.name != "nt":
+    DEFAULT_EXCLUSIONS = DEFAULT_EXCLUSIONS + LINUX_EXCLUSIONS
+
 LEGACY_NAME = "GameBoost"        # прежнее название программы: оттуда переносим настройки
 
 
 def data_dir() -> Path:
-    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    base = os.environ.get("APPDATA") or os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     p = Path(base) / APP_NAME
     if not p.exists():
         old = Path(base) / LEGACY_NAME
@@ -293,7 +305,7 @@ class Store:
         name = name.strip().lower()
         if not name:
             return
-        if not name.endswith(".exe"):
+        if os.name == "nt" and not name.endswith(".exe"):
             name += ".exe"
         with self.lock:
             if name not in self.exclusions:

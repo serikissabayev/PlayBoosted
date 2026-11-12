@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 import time
 from collections import deque
@@ -23,6 +24,7 @@ from .power import (OVERLAY_BALANCED, OVERLAY_EFFICIENCY, OVERLAY_PERFORMANCE, P
 from .procs import ProcInfo, list_processes
 
 log = logging.getLogger("gameboost.engine")
+SYSTEM_DIRS_LINUX = ("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/libexec/", "/snap/", "/usr/lib/systemd/")
 
 GRACE_SEC = 4.0          # короткие провалы нагрузки не сбрасывают таймер "горячего" процесса
 RETRY_APPLY_SEC = 10.0   # пауза между повторами, если питание не удалось переключить
@@ -148,6 +150,8 @@ class Engine:
     def _excluded(self, p: ProcInfo) -> bool:
         if self.store.is_excluded(p.name):
             return True
+        if sys.platform != "win32":
+            return bool(p.exe) and p.exe.startswith(SYSTEM_DIRS_LINUX) and not os.path.basename(p.exe).startswith("wine")
         root = os.environ.get("SystemRoot", r"C:\Windows")
         return bool(p.exe) and os.path.normcase(p.exe).startswith(os.path.normcase(root) + os.sep)
 

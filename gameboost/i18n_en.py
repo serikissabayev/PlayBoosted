@@ -1,5 +1,10 @@
 """Английские переводы. Ключ: русская строка из tr()/N_(). Проверяется тестом test_i18n."""
 EN = {
+    'Запускать вместе с системой': 'Start with the system',
+    'Автоперезапуск, если программа упала (таймер systemd, раз в 5 минут)': 'Auto-restart if the program crashes (systemd timer, every 5 minutes)',
+    'Создаёт пользовательский таймер systemd, который раз в 5 минут запускает программу, если она не работает': 'Creates a user systemd timer that starts the program every 5 minutes if it is not running',
+    'драйвер DRM без fdinfo': 'DRM driver without fdinfo',
+    'нет powerprofilesctl и нет прав root': 'no powerprofilesctl and no root rights',
     'Мониторинг запущен. GPU: {gpu}': 'Monitoring started. GPU: {gpu}',
     'обычный': 'normal',
     'Режим: {mode} → {profile}': 'Mode: {mode} → {profile}',

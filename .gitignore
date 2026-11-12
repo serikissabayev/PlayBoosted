@@ -9,3 +9,4 @@ selftest.txt
 *.zip
 Output/
 *.spec
+*.deb

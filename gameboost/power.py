@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
+import shutil
 import subprocess
 import sys
 import uuid
 from dataclasses import dataclass
 
+from . import linux
 from .i18n import tr
 
 log = logging.getLogger("gameboost.power")
@@ -189,7 +192,113 @@ class WindowsPower(PowerBackend):
         return "\n".join(out)
 
 
+class LinuxPower(PowerBackend):
+    """Ubuntu и др.: режим питания через power-profiles-daemon (powerprofilesctl), лимит процессора через sysfs.
+    Лимит процессора пишется в /sys и без root недоступен: тогда он тихо пропускается, режим питания работает."""
+    PROFILE = {OVERLAY_PERFORMANCE: "performance", OVERLAY_BALANCED: "balanced", OVERLAY_EFFICIENCY: "power-saver"}
+    REVERSE = {v: k for k, v in PROFILE.items()}
+
+    def __init__(self, sysfs: str = "/sys/devices/system/cpu"):
+        self.sysfs = sysfs
+        self.ppctl = shutil.which("powerprofilesctl")
+
+    # --- режим питания
+    def _set_profile(self, guid: str) -> tuple[bool, str]:
+        name = self.PROFILE.get(guid)
+        if not name:
+            return False, tr("overlay недоступен")
+        if self.ppctl:
+            r = _run([self.ppctl, "set", name])
+            if r.returncode == 0:
+                return True, f"profile {name}"
+            if name == "performance":        # на некоторых машинах performance недоступен, ближайшее: balanced
+                return False, f"powerprofilesctl: {(r.stderr or r.stdout).strip()}"
+            return False, f"powerprofilesctl: {(r.stderr or r.stdout).strip()}"
+        gov = {"performance": "performance", "balanced": "schedutil", "power-saver": "powersave"}[name]
+        ok = self._write_all("cpufreq/scaling_governor", gov)
+        return ok, f"governor {gov}" if ok else tr("нет powerprofilesctl и нет прав root")
+
+    def current_overlay(self) -> str | None:
+        if self.ppctl:
+            r = _run([self.ppctl, "get"])
+            if r.returncode == 0:
+                return self.REVERSE.get(r.stdout.strip())
+        return None
+
+    # --- лимит процессора
+    def _cpus(self) -> list[str]:
+        import glob
+        return sorted(glob.glob(os.path.join(self.sysfs, "cpu[0-9]*")))
+
+    def _write_all(self, rel: str, value: str) -> bool:
+        wrote = False
+        for c in self._cpus():
+            p = os.path.join(c, rel)
+            if os.path.exists(p):
+                try:
+                    with open(p, "w") as f:
+                        f.write(value)
+                    wrote = True
+                except OSError:
+                    return False
+        return wrote
+
+    def _set_cpu_max(self, pct: int) -> tuple[bool, str]:
+        pct = max(5, min(100, int(pct)))
+        ip = os.path.join(self.sysfs, "intel_pstate", "max_perf_pct")
+        try:
+            if os.path.exists(ip):
+                with open(ip, "w") as f:
+                    f.write(str(pct))
+                return True, f"max_perf_pct {pct}"
+        except OSError as e:
+            return True, f"cpu limit skipped ({e.strerror or e})"
+        done = False
+        for c in self._cpus():
+            mx = linux.read_num(os.path.join(c, "cpufreq", "cpuinfo_max_freq"))
+            tgt = os.path.join(c, "cpufreq", "scaling_max_freq")
+            if mx is None or not os.path.exists(tgt):
+                continue
+            try:
+                with open(tgt, "w") as f:
+                    f.write(str(int(mx * pct / 100)))
+                done = True
+            except OSError as e:
+                return True, f"cpu limit skipped ({e.strerror or e})"
+        return True, f"scaling_max_freq {pct}%" if done else "cpu limit unavailable"
+
+    def apply(self, profile: Profile) -> tuple[bool, str]:
+        try:
+            plugged = True
+            try:
+                import psutil
+                b = psutil.sensors_battery()
+                plugged = True if b is None else bool(b.power_plugged)
+            except Exception:  # noqa: BLE001
+                pass
+            ok1, m1 = self._set_cpu_max(profile.cpu_ac if plugged else profile.cpu_dc)
+            ok2, m2 = self._set_profile(profile.overlay)
+            return ok1 and ok2, f"{m1}; {m2}"
+        except Exception as e:  # noqa: BLE001
+            log.exception("apply failed")
+            return False, f"{type(e).__name__}: {e}"
+
+    def diagnostics(self) -> str:
+        out = [tr("Активный overlay: {name}", name=self.current_overlay() and OVERLAY_NAMES.get(self.current_overlay()) or "?")]
+        if self.ppctl:
+            out.append(_run([self.ppctl, "list"]).stdout.strip())
+        else:
+            out.append("powerprofilesctl not found: sudo apt install power-profiles-daemon")
+        ip = os.path.join(self.sysfs, "intel_pstate", "max_perf_pct")
+        out.append(f"intel_pstate max_perf_pct: {linux.read_text(ip)}" if os.path.exists(ip) else "no intel_pstate")
+        return "\n".join(out)
+
+
 def create_backend(dry_run: bool = False) -> PowerBackend:
-    if dry_run or sys.platform != "win32":
+    if dry_run:
         return DryRunPower()
-    return WindowsPower()
+    if sys.platform == "win32":
+        return WindowsPower()
+    if sys.platform.startswith("linux"):
+        return LinuxPower()
+    return DryRunPower()

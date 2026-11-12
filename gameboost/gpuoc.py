@@ -177,15 +177,22 @@ class NvmlOC:
 def _load_nvml():
     import ctypes
     last = None
-    for path in ("nvml.dll", r"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll"):
+    if sys.platform.startswith("linux"):
+        paths = ("libnvidia-ml.so.1", "libnvidia-ml.so")
+    else:
+        paths = ("nvml.dll", r"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll")
+    for path in paths:
         try:
             return ctypes.CDLL(path)
         except OSError as e:
             last = e
-    raise last or OSError("nvml.dll not found")
+    raise last or OSError("NVML library not found")
 
 
 def _amd_name() -> str:
+    if sys.platform.startswith("linux"):
+        from . import linux
+        return linux.amd_gpu_name()
     try:
         import subprocess
         out = subprocess.run(
@@ -201,7 +208,7 @@ def _amd_name() -> str:
 
 def create_oc():
     """Выбрать бэкенд разгона для этого компьютера."""
-    if sys.platform != "win32":
+    if sys.platform not in ("win32",) and not sys.platform.startswith("linux"):
         return NullOC(UNSUPPORTED)
     try:
         oc = NvmlOC(_load_nvml())

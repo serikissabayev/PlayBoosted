@@ -54,6 +54,9 @@ def find_nvidia_smi() -> str | None:
 
 def read_gpu(exe: str | None) -> dict | None:
     if not exe:
+        if sys.platform.startswith("linux"):
+            from . import linux
+            return linux.read_amd_gpu()
         return None
     try:
         r = subprocess.run([exe, f"--query-gpu={GPU_FIELDS}", "--format=csv,noheader,nounits"],
@@ -135,7 +138,25 @@ def parse_extra(text: str) -> dict:
     return out
 
 
+_RAPL = None
+
+
+def read_extra_linux() -> dict:
+    """Температура CPU (psutil/hwmon), мощность CPU (RAPL, если читается), мощность батареи (sysfs)."""
+    global _RAPL
+    from . import linux
+    if _RAPL is None:
+        _RAPL = linux.RaplMeter()
+    w, charging = linux.battery_watts()
+    return {"cpu_temp": linux.cpu_temp(), "cpu_power": _RAPL.watts(), "bat_watts": w, "bat_charging": charging}
+
+
 def read_extra() -> dict:
+    if sys.platform.startswith("linux"):
+        try:
+            return read_extra_linux()
+        except Exception:  # noqa: BLE001
+            return parse_extra("")
     if sys.platform != "win32":
         return parse_extra("")
     try:

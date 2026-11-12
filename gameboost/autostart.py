@@ -31,7 +31,76 @@ def _cmdline() -> str:
     return subprocess.list2cmdline(launch_command())
 
 
+def _xdg_config() -> str:
+    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+
+
+def desktop_entry(exec_line: str) -> str:
+    return ("[Desktop Entry]\nType=Application\nName=PlayBoosted\nComment=Game power mode switcher\n"
+            f"Exec={exec_line}\nIcon=playboosted\nTerminal=false\nCategories=Utility;\n"
+            "X-GNOME-Autostart-enabled=true\n")
+
+
+def _exec_line() -> str:
+    import shlex
+    return " ".join(shlex.quote(a) for a in launch_command())
+
+
+def _linux_autostart_path() -> str:
+    return os.path.join(_xdg_config(), "autostart", "playboosted.desktop")
+
+
+def _systemd_dir() -> str:
+    return os.path.join(_xdg_config(), "systemd", "user")
+
+
+def _set_linux_autostart(enabled: bool) -> bool:
+    path = _linux_autostart_path()
+    try:
+        if enabled:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(desktop_entry(_exec_line()))
+        elif os.path.exists(path):
+            os.remove(path)
+        return True
+    except OSError as e:
+        log.warning("autostart: %s", e)
+        return False
+
+
+def _set_linux_watchdog(enabled: bool) -> bool:
+    """systemd --user: таймер раз в 5 минут запускает программу; второй экземпляр сам завершится."""
+    d = _systemd_dir()
+    svc, tmr = os.path.join(d, "playboosted-watchdog.service"), os.path.join(d, "playboosted-watchdog.timer")
+    try:
+        if enabled:
+            os.makedirs(d, exist_ok=True)
+            with open(svc, "w", encoding="utf-8") as f:
+                f.write(f"[Unit]\nDescription=PlayBoosted watchdog\n\n[Service]\nType=oneshot\nExecStart={_exec_line()}\n")
+            with open(tmr, "w", encoding="utf-8") as f:
+                f.write("[Unit]\nDescription=PlayBoosted watchdog timer\n\n[Timer]\nOnBootSec=2min\n"
+                        "OnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n")
+            for cmd in (["daemon-reload"], ["enable", "--now", "playboosted-watchdog.timer"]):
+                r = subprocess.run(["systemctl", "--user"] + cmd, capture_output=True, text=True, timeout=20)
+                if r.returncode != 0:
+                    log.warning("systemctl %s: %s", cmd, r.stderr)
+                    return False
+            return True
+        subprocess.run(["systemctl", "--user", "disable", "--now", "playboosted-watchdog.timer"],
+                       capture_output=True, text=True, timeout=20)
+        for f in (svc, tmr):
+            if os.path.exists(f):
+                os.remove(f)
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("watchdog: %s", e)
+        return False
+
+
 def set_autostart(enabled: bool) -> bool:
+    if sys.platform.startswith("linux"):
+        return _set_linux_autostart(enabled)
     if sys.platform != "win32":
         return False
     import winreg
@@ -55,6 +124,8 @@ def set_autostart(enabled: bool) -> bool:
 
 
 def is_autostart() -> bool:
+    if sys.platform.startswith("linux"):
+        return os.path.exists(_linux_autostart_path())
     if sys.platform != "win32":
         return False
     import winreg
@@ -73,6 +144,8 @@ def is_autostart() -> bool:
 
 def set_watchdog(enabled: bool) -> bool:
     """Задача планировщика раз в 5 минут запускает программу; второй экземпляр сам завершится."""
+    if sys.platform.startswith("linux"):
+        return _set_linux_watchdog(enabled)
     if sys.platform != "win32":
         return False
     flags = 0x08000000

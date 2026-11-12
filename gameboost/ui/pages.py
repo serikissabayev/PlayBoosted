@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -467,7 +468,8 @@ class GamesPage(QWidget):
 
     # --- диалоги ---
     def add_game_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, tr("Выберите exe игры"), "", tr("Программы (*.exe)"))
+        path, _ = QFileDialog.getOpenFileName(self, tr("Выберите exe игры"), "",
+                                              tr("Программы (*.exe)") + (";;All files (*)" if os.name != "nt" else ""))
         if path:
             self.add_exe(path)
 
@@ -706,12 +708,15 @@ class SettingsPage(QWidget):
         v.addWidget(sec)
 
         sys_box = self._section(tr("Система"), [])
-        self.c_auto = _tip(QCheckBox(tr("Запускать вместе с Windows")),
+        self.c_auto = _tip(QCheckBox(tr("Запускать вместе с Windows") if os.name == "nt" else tr("Запускать вместе с системой")),
                            tr("PlayBoosted будет стартовать при входе в систему, свёрнутым в трей"))
         self.c_auto.setChecked(autostart.is_autostart())
         self.c_auto.toggled.connect(self._autostart)
-        self.c_wd = _tip(QCheckBox(tr("Автоперезапуск, если программа упала (задача планировщика, раз в 5 минут)")),
-                         tr("Создаёт задачу Windows, которая раз в 5 минут запускает программу, если она не работает"))
+        self.c_wd = _tip(QCheckBox(tr("Автоперезапуск, если программа упала (задача планировщика, раз в 5 минут)") if os.name == "nt"
+                                   else tr("Автоперезапуск, если программа упала (таймер systemd, раз в 5 минут)")),
+                         tr("Создаёт задачу Windows, которая раз в 5 минут запускает программу, если она не работает")
+                         if os.name == "nt" else
+                         tr("Создаёт пользовательский таймер systemd, который раз в 5 минут запускает программу, если она не работает"))
         self.c_wd.setChecked(s.watchdog)
         self.c_wd.toggled.connect(self._watchdog)
         sys_box.layout().addWidget(self.c_auto)
@@ -874,7 +879,7 @@ class SettingsPage(QWidget):
         self.ctl.store.settings.autostart = on and ok
         self.ctl.store.save()
         if not ok:
-            self.ctl.toast.emit(tr("Автозапуск доступен только в Windows") if os.name != "nt"
+            self.ctl.toast.emit(tr("Автозапуск доступен только в Windows") if not sys.platform.startswith(("win", "linux"))
                                 else tr("Не удалось изменить автозапуск"))
             self.c_auto.blockSignals(True)
             self.c_auto.setChecked(False)

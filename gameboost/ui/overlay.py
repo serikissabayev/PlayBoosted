@@ -2,6 +2,8 @@
 Видно над играми в оконном и безрамочном режиме (в «настоящем» полноэкранном Windows может его скрыть)."""
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
@@ -17,7 +19,7 @@ def format_lines(snap_oc: dict, data: dict, fps: float | None, fps_available: bo
     if fps is not None:
         out.append(f"FPS  {fps:.0f}")
     else:
-        out.append("FPS  —" if fps_available else tr("FPS  — (нужен PresentMon)"))
+        out.append("FPS  —" if fps_available else (tr("FPS  — (нужен PresentMon)") if sys.platform == "win32" else "FPS  — (n/a)"))
     core = g.get("clock")
     out.append(tr("Ядро GPU") + "  " + (f"{core:.0f} МГц" if core else "—"))
     mem = g.get("mem_clock")

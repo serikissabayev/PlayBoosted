@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 
 from PySide6.QtCore import QFileInfo, Qt, QTimer
@@ -20,6 +21,13 @@ from .pages import ExclusionsPage, GamesPage, HomePage, SettingsPage, _label
 from . import backdrop
 from .aurora import AuroraRoot, title_color
 from .theme import stylesheet
+
+
+def _is_native_exe(path: str) -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    from ..linux import is_elf
+    return os.path.isfile(path) and os.access(path, os.X_OK) and is_elf(path)
 
 
 class MainWindow(QMainWindow):
@@ -62,6 +70,10 @@ class MainWindow(QMainWindow):
         self._hotkey = GlobalHotkey()
         self._hotkey.pressed.connect(lambda: self.home.overlay_cb.toggle())
         self._hotkey.start()
+        if sys.platform != "win32":      # запасной вариант: сочетание работает хотя бы в окне программы
+            from PySide6.QtGui import QKeySequence, QShortcut
+            self._sc = QShortcut(QKeySequence("Ctrl+Shift+0"), self)
+            self._sc.activated.connect(lambda: self.home.overlay_cb.toggle())
 
     # ------------------------------------------------------------ построение интерфейса
     def _build_ui(self, index: int = 0):
@@ -462,7 +474,7 @@ class MainWindow(QMainWindow):
             if os.path.isdir(path):
                 self._goto_games()
                 self.ctl.add_folder(path)
-            elif path.lower().endswith(".exe"):
+            elif path.lower().endswith(".exe") or _is_native_exe(path):
                 self._goto_games()
                 self.games.add_exe(path)
 

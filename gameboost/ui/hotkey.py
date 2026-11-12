@@ -24,14 +24,70 @@ class GlobalHotkey(QObject):
         self._tid = 0
         self._thread: threading.Thread | None = None
         self.ok = False
+        self._stop_flag = False
 
     def start(self) -> None:
-        if sys.platform != "win32" or self._thread:
+        if self._thread:
             return
-        self._thread = threading.Thread(target=self._run, daemon=True, name="hotkey")
+        if sys.platform.startswith("linux"):
+            target = self._run_x11
+        elif sys.platform == "win32":
+            target = self._run
+        else:
+            return
+        self._thread = threading.Thread(target=target, daemon=True, name="hotkey")
         self._thread.start()
 
+    def _run_x11(self) -> None:
+        """X11 (в том числе XWayland, где обычно и запускаются игры): XGrabKey на корневом окне."""
+        import ctypes
+        import ctypes.util
+        import time
+        try:
+            x = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+        except OSError:
+            return
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x.XDefaultRootWindow.restype = ctypes.c_ulong
+        x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x.XGrabKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int,
+                               ctypes.c_int, ctypes.c_int]
+        x.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+        x.XPending.argtypes = [ctypes.c_void_p]
+        x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        failed = []
+        handler_t = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+        handler = handler_t(lambda *_: failed.append(1) or 0)    # BadAccess, если сочетание уже занято
+        x.XSetErrorHandler(handler)
+        d = x.XOpenDisplay(None)
+        if not d:
+            return
+        root = x.XDefaultRootWindow(d)
+        code = x.XKeysymToKeycode(d, 0x30)             # XK_0
+        mods = 0x4 | 0x1                               # Control | Shift
+        for extra in (0, 0x2, 0x10, 0x12):             # с учётом CapsLock / NumLock
+            x.XGrabKey(d, code, mods | extra, root, 1, 1, 1)
+        x.XSelectInput(d, root, 1)                     # KeyPressMask
+        x.XSync(d, 0)
+        if failed:
+            log.warning("XGrabKey %s не удалось (занято?)", TEXT)
+            return
+        self.ok = True
+        self._stop_flag = False
+        buf = ctypes.create_string_buffer(192)
+        while not self._stop_flag:
+            while x.XPending(d):
+                x.XNextEvent(d, buf)
+                if int.from_bytes(buf.raw[:4], "little") == 2:     # KeyPress
+                    self.pressed.emit()
+            time.sleep(0.05)
+
     def stop(self) -> None:
+        self._stop_flag = True
         if self._tid:
             try:
                 import ctypes

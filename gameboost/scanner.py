@@ -26,12 +26,33 @@ STEAM_SKIP_NAMES = ("steamworks common", "proton", "steam linux runtime", "steam
 
 # (подстрока, метка API, приоритет): больший приоритет побеждает
 API_MARKS = [
+    (b"libvulkan.so", "Vulkan", 5), (b"libgl.so", "OpenGL", 1), (b"libegl.so", "OpenGL", 1), (b"libsdl2", "SDL", 1),
+
     (b"d3d12", "DirectX 12", 6), (b"vulkan-1", "Vulkan", 5), (b"d3d11", "DirectX 11", 4),
     (b"d3d10", "DirectX 10", 3), (b"d3d9", "DirectX 9", 2), (b"opengl32", "OpenGL", 1),
     (b"ddraw", "DirectDraw", 1),
 ]
 MIN_EXE_SIZE = 300 * 1024
 RAW_SCAN_LIMIT = 200 * 1024 * 1024
+
+
+_LINUX = sys.platform.startswith("linux")
+NATIVE_SKIP_EXT = (".so", ".dll", ".a", ".py", ".txt", ".json", ".pak", ".dat", ".png", ".ogg", ".jar", ".lua", ".md",
+                   ".cfg", ".ini", ".xml", ".bin.old", ".dylib", ".exe")
+
+
+def _maybe_native(e) -> bool:
+    """Линукс: исполняемый ELF-файл заметного размера (не библиотека)."""
+    n = e.name.lower()
+    if ".so" in n or n.endswith(NATIVE_SKIP_EXT):
+        return False
+    try:
+        if not os.access(e.path, os.X_OK) or e.stat().st_size < MIN_EXE_SIZE:
+            return False
+    except OSError:
+        return False
+    from . import linux
+    return linux.is_elf(e.path)
 
 
 def is_junk(name: str) -> bool:
@@ -92,8 +113,10 @@ def engine_marker(exe: str) -> str:
         entries = {e.lower() for e in os.listdir(d)}
     except OSError:
         return ""
-    if "unityplayer.dll" in entries or f"{stem.lower()}_data" in entries:
+    if "unityplayer.dll" in entries or "unityplayer.so" in entries or f"{stem.lower()}_data" in entries:
         return "Unity"
+    if any(e.endswith(".pck") for e in entries):
+        return "Godot"
     if "-win64-shipping" in stem.lower() or "-wingdk-shipping" in stem.lower():
         return "Unreal"
     if "steam_api64.dll" in entries or "steam_api.dll" in entries or "gameassembly.dll" in entries:
@@ -120,6 +143,8 @@ def find_exes(folder: str, max_depth: int = 3, max_entries: int = 6000) -> list[
                         elif e.name.lower().endswith(".exe") and not is_junk(e.name):
                             if e.stat().st_size >= MIN_EXE_SIZE:
                                 out.append(e.path)
+                        elif _LINUX and _maybe_native(e) and not is_junk(e.name):
+                            out.append(e.path)
                     except OSError:
                         continue
         except OSError:
@@ -171,6 +196,9 @@ def steam_roots() -> list[str]:
                     pass
         except ImportError:
             pass
+    if sys.platform.startswith("linux"):
+        from . import linux
+        roots += linux.steam_roots_linux()
     for pf in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
         if pf:
             roots.append(os.path.join(pf, "Steam"))
@@ -283,6 +311,9 @@ def common_roots() -> list[str]:
              r"Program Files (x86)\GOG Galaxy\Games", r"GOG Games", r"Program Files\Battle.net",
              r"Program Files (x86)\Battle.net"]
     roots = []
+    if sys.platform.startswith("linux"):
+        from . import linux
+        return linux.common_roots_linux()
     if sys.platform == "win32":
         drives = [f"{c}:\\" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
     else:
