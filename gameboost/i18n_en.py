@@ -172,7 +172,7 @@ EN = {
     'Светлое или тёмное оформление окна': 'Light or dark window theme',
     'Светлая': 'Light',
     'Тёмная': 'Dark',
-    'Язык интерфейса. Применяется сразу, перезапуск не нужен': 'Interface language. Applies immediately, no restart needed',
+    'Язык интерфейса. Применяется сразу, перезапуск не нужен. Быстро: Shift+Alt в окне программы': 'Interface language. Applies immediately, no restart needed. Quick switch: Shift+Alt in the program window',
     'Авто (как в системе)': 'Auto (system)',
     'Папка': 'Folder',
     'Вручную': 'Manual',

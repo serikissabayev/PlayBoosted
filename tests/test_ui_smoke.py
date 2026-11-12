@@ -290,3 +290,19 @@ def test_apply_extends_frame_so_mica_is_not_black(ui, monkeypatch):
     calls.clear()
     backdrop.apply(win, False, "off")
     assert ("extend", False) in calls and (backdrop.DWMWA_SYSTEMBACKDROP_TYPE, 1) in calls
+
+
+def test_shift_alt_toggles_language(ui):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from gameboost import i18n
+    app, win, *_ = ui
+    i18n.set_language("ru")
+    f = win._lang_filter
+    for t, k in ((QEvent.Type.KeyPress, Qt.Key.Key_Shift), (QEvent.Type.KeyPress, Qt.Key.Key_Alt),
+                 (QEvent.Type.KeyRelease, Qt.Key.Key_Alt), (QEvent.Type.KeyRelease, Qt.Key.Key_Shift)):
+        f.eventFilter(win, QKeyEvent(t, k, Qt.KeyboardModifier.NoModifier))
+    app.processEvents(); app.processEvents()
+    assert i18n.current() == "en" and win.store.settings.language == "en"
+    win._toggle_language(); app.processEvents(); app.processEvents()
+    assert i18n.current() == "ru"

@@ -70,6 +70,10 @@ class MainWindow(QMainWindow):
         self._hotkey = GlobalHotkey()
         self._hotkey.pressed.connect(lambda: self.home.overlay_cb.toggle())
         self._hotkey.start()
+        from .langswitch import LangSwitchFilter
+        self._lang_filter = LangSwitchFilter(self)
+        self._lang_filter.triggered.connect(self._toggle_language)
+        QApplication.instance().installEventFilter(self._lang_filter)
         if sys.platform != "win32":      # запасной вариант: сочетание работает хотя бы в окне программы
             from PySide6.QtGui import QKeySequence, QShortcut
             self._sc = QShortcut(QKeySequence("Ctrl+Shift+0"), self)
@@ -189,6 +193,10 @@ class MainWindow(QMainWindow):
         self._theme_text(self.store.settings.theme)
         self.home.knob.set_dark(self.store.settings.theme == "dark")
 
+    def _toggle_language(self):
+        """Shift+Alt: русский <-> английский."""
+        self._apply_language("en" if i18n.current() == "ru" else "ru")
+
     def _apply_language(self, code: str):
         self.store.settings.language = code
         self.store.save()
@@ -284,6 +292,7 @@ class MainWindow(QMainWindow):
             self._update_overlay({}, force_hide=True)     # прячет оверлей, гасит датчики и PresentMon
             self.ctl.energy.flush()
             self._hotkey.stop()
+            QApplication.instance().removeEventFilter(self._lang_filter)
         except Exception:  # noqa: BLE001
             pass
         if self.tray:
