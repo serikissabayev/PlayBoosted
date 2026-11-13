@@ -733,6 +733,8 @@ class SettingsPage(QWidget):
         sys_box.layout().addWidget(_tip(self._check(s, "restore_on_exit",
                                                     tr("При выходе вернуть обычное питание (Balanced, CPU 100%)")),
                                         tr("Чтобы после закрытия программы ноутбук не остался с лимитом процессора 30%")))
+        sys_box.layout().addWidget(_tip(self._check(s, "tooltips", tr("Показывать всплывающие подсказки")),
+                                        tr("Подсказки появляются через секунду после наведения мыши")))
         theme_row = QHBoxLayout()
         theme_row.addWidget(_label(tr("Тема")))
         self.theme = QComboBox()

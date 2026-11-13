@@ -293,3 +293,22 @@ def test_apply_extends_frame_so_mica_is_not_black(ui, monkeypatch):
     calls.clear()
     backdrop.apply(win, False, "off")
     assert ("extend", False) in calls and (backdrop.DWMWA_SYSTEMBACKDROP_TYPE, 1) in calls
+
+
+def test_tooltips_setting(ui):
+    """Галочка в настройках выключает подсказки; системная подсказка всегда глушится (иначе их две сразу)."""
+    app, win, ctl, procs, eng = ui
+    from PySide6.QtCore import QEvent
+    from gameboost.ui.fasttip import InstantTips
+    s = ctl.store.settings
+    assert s.tooltips is True
+    f = InstantTips(delay_ms=10_000, enabled=lambda: s.tooltips)
+    btn = win.home.seg_buttons['game']
+    assert f.eventFilter(btn, QEvent(QEvent.Type.ToolTip)) is True
+    f.eventFilter(btn, QEvent(QEvent.Type.Enter))
+    assert f._timer.isActive()
+    f.eventFilter(btn, QEvent(QEvent.Type.Leave))
+    s.tooltips = False
+    f.eventFilter(btn, QEvent(QEvent.Type.Enter))
+    assert not f._timer.isActive() and f._target is None
+    s.tooltips = True

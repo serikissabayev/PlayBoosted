@@ -85,6 +85,25 @@ def selftest(args) -> int:
     return 0
 
 
+def _quit_on_signals(app) -> None:
+    """Завершение сеанса, kill, Ctrl+C: выходим штатно, чтобы снять разгон и вернуть питание."""
+    import signal
+    from PySide6.QtCore import QTimer
+
+    def handler(*_):
+        QTimer.singleShot(0, app.quit)
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        sig = getattr(signal, name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, handler)
+            except (OSError, ValueError):
+                pass
+    app._sig_timer = QTimer()                # Qt сам не отдаёт управление Python: будим интерпретатор раз в 300 мс
+    app._sig_timer.timeout.connect(lambda: None)
+    app._sig_timer.start(300)
+
+
 def _give_back_files() -> None:
     """После работы от root (Linux) возвращаем файлы настроек владельцу папки, иначе обычный запуск их не запишет."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
@@ -102,6 +121,9 @@ def _give_back_files() -> None:
 
 
 def _main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "--root-helper":     # служебный запуск от root, без окна и без настроек
+        from gameboost import roothelper
+        return roothelper.main(sys.argv[2:])
     ap = argparse.ArgumentParser()
     ap.add_argument("--minimized", action="store_true", help="запуск сразу в трей")
     ap.add_argument("--dry-run", action="store_true", help="не менять питание, только имитация")
@@ -175,7 +197,7 @@ def _main() -> int:
         store.settings.backdrop = "off"
         store.save()
     from gameboost.ui.fasttip import InstantTips
-    tips = InstantTips(app)
+    tips = InstantTips(app, enabled=lambda: store.settings.tooltips, dark=lambda: store.settings.theme == "dark")
     app.installEventFilter(tips)
     power = create_backend(args.dry_run)
     gpu = create_monitor()
@@ -210,6 +232,7 @@ def _main() -> int:
     QTimer.singleShot(1500, ctl.maybe_autoscan)
     from gameboost.config import APP_VERSION
     log.info("PlayBoosted %s запущен", APP_VERSION)
+    _quit_on_signals(app)
     code = app.exec()
     lock.unlock()
     _give_back_files()

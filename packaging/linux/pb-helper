@@ -1,0 +1,5 @@
+#!/bin/sh
+# PlayBoosted root helper. Started through pkexec by the app; accepts only:
+#   oc <0|3|5|7|10>     GPU clock offset level in percent
+#   cpu-max <5..100>    CPU maximum performance in percent
+exec /opt/playboosted/PlayBoosted --root-helper "$@"

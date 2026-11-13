@@ -54,6 +54,7 @@ def stylesheet(name: str, check_png: str = "", glass: bool = False, solid_popup:
         p.update(GLASS.get(name, GLASS["light"]))
         if solid_popup:        # у встроенного градиента выпадающие списки обычные окна, прозрачными им не быть
             p["popup"] = "#fcfcfc" if name == "light" else "#2b2b30"
+    tipb = "#b6bcc8" if name == "light" else "#565b68"     # рамка подсказки: заметная на любом фоне
     dlg = "#f3f3f5" if name == "light" else "#2b2b30"      # диалоги всегда сплошные, иначе белый текст на белом
     check = f"image: url({check_png.replace(chr(92), '/')});" if check_png else ""
     if name == "light":
@@ -76,7 +77,7 @@ QMainWindow, QWidget#root, QWidget#page {{ background: {p['bg']}; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 QDialog, QMessageBox, QInputDialog {{ background: {dlg}; }}
 QMessageBox QLabel, QInputDialog QLabel {{ background: transparent; color: {p['text']}; }}
-QToolTip, QLabel#smoothTip {{ background: {p['panel']}; color: {p['text']}; border: 1px solid {p['border']}; border-radius: 10px; padding: 7px 12px; font-size: 12.5px; }}
+QToolTip {{ background: {dlg}; color: {p['text']}; border: 1px solid {tipb}; border-radius: 10px; padding: 7px 12px; font-size: 12.5px; }}
 
 #sidebar {{ background: {p['side']}; border-right: 1px solid {p['border']}; }}
 #logo {{ font-size: 20px; font-weight: 700; letter-spacing: -0.4px; color: {p['text']}; }}

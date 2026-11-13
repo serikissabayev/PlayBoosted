@@ -28,7 +28,12 @@ cat > "$PKG/usr/bin/playboosted" <<'LAUNCH'
 if [ -n "$DISPLAY" ] && [ -z "$QT_QPA_PLATFORM" ]; then export QT_QPA_PLATFORM=xcb; fi
 exec /opt/playboosted/PlayBoosted "$@"
 LAUNCH
-chmod 755 "$PKG/usr/bin/playboosted" "$PKG/opt/playboosted/PlayBoosted"
+# root helper: GPU overclock and CPU limit without running the whole app as root and without a password prompt
+mkdir -p "$PKG/usr/share/polkit-1/actions"
+cp packaging/linux/pb-helper "$PKG/opt/playboosted/pb-helper"
+cp packaging/linux/com.playboosted.helper.policy "$PKG/usr/share/polkit-1/actions/com.playboosted.helper.policy"
+chmod 644 "$PKG/usr/share/polkit-1/actions/com.playboosted.helper.policy"
+chmod 755 "$PKG/usr/bin/playboosted" "$PKG/opt/playboosted/PlayBoosted" "$PKG/opt/playboosted/pb-helper"
 SIZE=$(du -sk "$PKG" | cut -f1)
 cat > "$PKG/DEBIAN/control" <<CTRL
 Package: playboosted
@@ -38,7 +43,7 @@ Priority: optional
 Architecture: amd64
 Installed-Size: ${SIZE}
 Depends: libc6, libxcb-cursor0, libxkbcommon-x11-0, libegl1, libgl1, libx11-6
-Recommends: power-profiles-daemon, policykit-1
+Recommends: power-profiles-daemon, pkexec | policykit-1
 Suggests: nvidia-utils-535 | nvidia-utils
 Maintainer: PlayBoosted <support@example.com>
 Description: Game power mode switcher with sensors and FPS overlay

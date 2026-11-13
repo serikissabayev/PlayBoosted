@@ -169,3 +169,141 @@ def test_nvml_loader_uses_linux_library(monkeypatch):
 def test_sensors_extra_linux_shape():
     d = sensors.read_extra_linux()
     assert set(d) == {"cpu_temp", "cpu_power", "bat_watts", "bat_charging"}
+
+
+# ------------------------------------------------------------------ помощник с правами root
+class _FakeNvml:
+    """Имитация драйвера: менять частоту можно только «от root» (allow=True)."""
+    def __init__(self, allow, hi=200):
+        self.allow, self.hi, self.cur, self.sets = allow, hi, 0, []
+
+    def nvmlInit_v2(self): return 0
+    def nvmlDeviceGetHandleByIndex_v2(self, i, h): return 0
+    def nvmlDeviceGetName(self, h, buf, n): buf.value = b"Fake RTX"; return 0
+    def nvmlDeviceGetMaxClockInfo(self, h, t, ref): ref._obj.value = 3000; return 0
+    def nvmlDeviceGetTemperature(self, h, t, ref): ref._obj.value = 60; return 0
+
+    def nvmlDeviceGetClockOffsets(self, h, ref):
+        s = ref._obj
+        s.clockOffsetMHz, s.minClockOffsetMHz, s.maxClockOffsetMHz = self.cur, -500, self.hi
+        return 0
+
+    def nvmlDeviceSetClockOffsets(self, h, ref):
+        if not self.allow:
+            return 4
+        self.cur = ref._obj.clockOffsetMHz
+        self.sets.append(self.cur)
+        return 0
+
+
+def _wire_helper(monkeypatch, tmp_path, drv_root, euid_user=1000):
+    """pkexec подменён: «от root» выполняется roothelper.main с драйвером, которому разрешено менять частоту."""
+    import io
+    import contextlib
+    from gameboost import gpuoc, roothelper
+    helper, policy = tmp_path / "pb-helper", tmp_path / "p.policy"
+    helper.write_text("x"); policy.write_text("x")
+    monkeypatch.setattr(roothelper, "HELPER", str(helper))
+    monkeypatch.setattr(roothelper, "POLICY", str(policy))
+    monkeypatch.setattr(roothelper.shutil, "which", lambda n: "/usr/bin/pkexec")
+    monkeypatch.setattr(roothelper.sys, "platform", "linux")
+    state = {"euid": euid_user, "calls": []}
+    monkeypatch.setattr(roothelper.os, "geteuid", lambda: state["euid"], raising=False)
+
+    def fake_call(*args):
+        state["calls"].append(args)
+        state["euid"] = 0
+        monkeypatch.setattr(gpuoc, "_load_nvml", lambda: drv_root)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = roothelper.main(list(args))
+        finally:
+            state["euid"] = euid_user
+        lines = buf.getvalue().strip().splitlines()
+        return rc, lines[-1] if lines else ""
+    monkeypatch.setattr(roothelper, "call", fake_call)
+    return state
+
+
+def test_helper_oc_without_root_gui(monkeypatch, tmp_path):
+    """Обычный пользователь: сам драйвер отказывает (нужен root), но через помощника разгон ставится и снимается."""
+    from gameboost import gpuoc
+    drv_user = _FakeNvml(allow=False)
+    drv_root = _FakeNvml(allow=True)
+    state = _wire_helper(monkeypatch, tmp_path, drv_root)
+    assert gpuoc.NvmlOC(drv_user).apply(5)[0] == gpuoc.NO_ADMIN        # без помощника: «нужны права администратора»
+    monkeypatch.setattr(gpuoc, "_load_nvml", lambda: drv_user)
+    monkeypatch.setattr(gpuoc.sys, "platform", "linux")
+    monkeypatch.setattr(gpuoc.atexit, "register", lambda f: None)
+    oc = gpuoc.create_oc()
+    assert isinstance(oc, gpuoc.HelperOC) and oc.vendor == "NVIDIA" and oc.name == "Fake RTX"
+    assert oc.temperature() == 60
+    code, off = oc.apply(5)
+    assert (code, off) == (gpuoc.OK, 150) and drv_root.cur == 150 and oc.offset == 150
+    drv_user.cur = drv_root.cur                                         # драйвер один на всех
+    oc.reset()
+    assert drv_root.cur == 0 and oc.offset == 0
+    drv_user.cur = 0
+    n = len(state["calls"])
+    oc.reset()                                                          # уже ноль: помощника зря не дёргаем
+    assert len(state["calls"]) == n
+
+
+def test_helper_rejects_bad_arguments(monkeypatch):
+    from gameboost import roothelper
+    monkeypatch.setattr(roothelper.os, "geteuid", lambda: 0, raising=False)
+    for bad in (["oc", "50"], ["oc", "-5"], ["oc", "4"], ["oc"], ["rm", "1"], ["cpu-max", "0"], ["cpu-max", "101"],
+                ["oc", "5", "x"], ["cpu-max", "9999"], []):
+        assert roothelper.main(bad) == 2, bad
+    monkeypatch.setattr(roothelper.os, "geteuid", lambda: 1000, raising=False)
+    assert roothelper.main(["oc", "5"]) == 3                            # не root: помощник ничего не делает
+
+
+def test_helper_denied_maps_to_admin(monkeypatch):
+    from gameboost import roothelper
+    monkeypatch.setattr(roothelper, "call", lambda *a: (126, ""))
+    assert roothelper.oc(5) == ("admin", 0)
+    monkeypatch.setattr(roothelper, "call", lambda *a: (0, "мусор"))
+    assert roothelper.oc(5) == ("failed", 0)
+    monkeypatch.setattr(roothelper, "call", lambda *a: (0, "ok 150"))
+    assert roothelper.oc(5) == ("ok", 150)
+
+
+def test_engine_oc_through_helper(monkeypatch, tmp_path):
+    """Весь путь: режим «Игра» + уровень разгона -> помощник ставит частоту; выход из режима -> снимает."""
+    from gameboost import gpuoc
+    from gameboost.config import Store
+    from gameboost.engine import Engine
+    from gameboost.power import DryRunPower
+    drv_user, drv_root = _FakeNvml(allow=False), _FakeNvml(allow=True)
+    _wire_helper(monkeypatch, tmp_path, drv_root)
+    monkeypatch.setattr(gpuoc, "_load_nvml", lambda: drv_user)
+    monkeypatch.setattr(gpuoc.sys, "platform", "linux")
+    monkeypatch.setattr(gpuoc.atexit, "register", lambda f: None)
+    store = Store(tmp_path / "cfg")
+    store.settings.mode = "game"
+    from gameboost.gpu import FakeGpuMonitor
+    eng = Engine(store, DryRunPower(), FakeGpuMonitor(), lister=lambda: [], oc=gpuoc.create_oc(),
+                 state_file=tmp_path / "st.json")
+    eng.set_oc_level(2)
+    eng.tick()
+    snap = eng.snapshot()
+    assert snap["oc"]["error"] == "" and snap["oc"]["applied"] == 2 and drv_root.cur == 150
+    drv_user.cur = drv_root.cur
+    eng.set_mode("quiet")
+    eng.tick()
+    assert drv_root.cur == 0 and eng.snapshot()["oc"]["applied"] == 0
+
+
+def test_linux_cpu_limit_through_helper(monkeypatch, tmp_path):
+    from gameboost import roothelper
+    from gameboost.power import LinuxPower
+    p = LinuxPower(sysfs=str(tmp_path))
+    monkeypatch.setattr(p, "_cpu_direct", lambda pct: (True, "cpu limit skipped (Permission denied)"))
+    calls = []
+    monkeypatch.setattr(roothelper, "available", lambda: True)
+    monkeypatch.setattr(roothelper, "cpu_max", lambda pct: calls.append(pct) or True)
+    assert p._set_cpu_max(30) == (True, "cpu max 30% (helper)")
+    assert p._set_cpu_max(30)[0] and calls == [30]                      # то же значение второй раз не отправляем
+    assert p._set_cpu_max(100)[0] and calls == [30, 100]

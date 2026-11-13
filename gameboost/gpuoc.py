@@ -118,6 +118,16 @@ class NvmlOC:
             return lo.value, hi.value
         return None
 
+    def current_offset(self) -> int | None:
+        """Смещение, которое сейчас стоит в драйвере (None = драйвер не сообщает)."""
+        ct = self._c()
+        fn = getattr(self.lib, "nvmlDeviceGetClockOffsets", None)
+        if fn is not None:
+            s = _new_offset()
+            if fn(self.handle, ct.byref(s)) == 0:
+                return int(s.clockOffsetMHz)
+        return None
+
     def _set(self, off: int) -> int:
         """Ставит смещение: сначала новый nvmlDeviceSetClockOffsets, затем старый (устаревший) вызов."""
         ct = self._c()
@@ -174,6 +184,41 @@ class NvmlOC:
                 f"new API {'yes' if getattr(self.lib, 'nvmlDeviceSetClockOffsets', None) else 'no'}")
 
 
+class HelperOC:
+    """Linux без root: читаем карту сами, а менять частоту просим помощника с правами root (см. roothelper)."""
+    available = True
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.offset = 0
+        self._dirty = False
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def apply(self, percent: float) -> tuple[str, int]:
+        from . import roothelper
+        rng = self.inner.offset_range()
+        if rng is not None and rng[1] <= 0:
+            return LOCKED, 0
+        code, off = roothelper.oc(int(percent))
+        if code == OK:
+            self.offset, self._dirty = off, off != 0
+        return code, off
+
+    def reset(self) -> None:
+        try:
+            cur = self.inner.current_offset()
+            if cur == 0 or (cur is None and not self._dirty):
+                self.offset, self._dirty = 0, False
+                return
+            from . import roothelper
+            if roothelper.oc(0)[0] == OK:
+                self.offset, self._dirty = 0, False
+        except Exception:  # noqa: BLE001
+            log.exception("oc reset (helper)")
+
+
 def _load_nvml():
     import ctypes
     last = None
@@ -212,6 +257,10 @@ def create_oc():
         return NullOC(UNSUPPORTED)
     try:
         oc = NvmlOC(_load_nvml())
+        if sys.platform.startswith("linux"):
+            from . import roothelper
+            if roothelper.available():
+                oc = HelperOC(oc)
         atexit.register(oc.reset)          # на случай аварийного выхода
         return oc
     except Exception as e:  # noqa: BLE001

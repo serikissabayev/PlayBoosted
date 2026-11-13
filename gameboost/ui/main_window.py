@@ -345,6 +345,7 @@ class MainWindow(QMainWindow):
                 return
             s.oc_ack = True
             self.store.save()
+        self._admin_asked = False                 # новая попытка: если прав опять не хватит, спросим ещё раз
         self.ctl.engine.set_oc_level(level)
 
     def _overlay_toggled(self, on: bool):

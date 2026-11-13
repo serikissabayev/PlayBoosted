@@ -244,6 +244,18 @@ class LinuxPower(PowerBackend):
         return wrote
 
     def _set_cpu_max(self, pct: int) -> tuple[bool, str]:
+        """Лимит процессора: сами, а если нет прав — через помощника с правами root (ставится пакетом .deb)."""
+        pct = max(5, min(100, int(pct)))
+        ok, msg = self._cpu_direct(pct)
+        if "skipped" in msg:
+            from . import roothelper
+            if roothelper.available():
+                if getattr(self, "_helper_pct", None) == pct or roothelper.cpu_max(pct):
+                    self._helper_pct = pct
+                    return True, f"cpu max {pct}% (helper)"
+        return ok, msg
+
+    def _cpu_direct(self, pct: int) -> tuple[bool, str]:
         pct = max(5, min(100, int(pct)))
         ip = os.path.join(self.sysfs, "intel_pstate", "max_perf_pct")
         try:
