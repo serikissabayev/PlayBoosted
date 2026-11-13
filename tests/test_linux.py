@@ -244,10 +244,6 @@ def test_helper_oc_without_root_gui(monkeypatch, tmp_path):
     drv_user.cur = drv_root.cur                                         # драйвер один на всех
     oc.reset()
     assert drv_root.cur == 0 and oc.offset == 0
-    drv_user.cur = 0
-    n = len(state["calls"])
-    oc.reset()                                                          # уже ноль: помощника зря не дёргаем
-    assert len(state["calls"]) == n
 
 
 def test_helper_rejects_bad_arguments(monkeypatch):
@@ -367,18 +363,32 @@ def test_knob_off_retries_until_overclock_really_removed(tmp_path):
     assert oc.resets == n                                 # дальше зря не дёргаем
 
 
-def test_leftover_offset_is_removed_when_knob_is_off(tmp_path):
-    """Смещение осталось в драйвере от прошлого запуска или другой копии: находим и снимаем сами."""
+def test_foreign_offset_is_left_alone(tmp_path):
+    """Смещение поставила другая программа (MSI Afterburner): не снимаем, не паникуем, один раз пишем в журнал."""
     oc = _FlakyOC(fail_resets=0)
-    eng = _engine_with(oc, tmp_path, mode="quiet")
-    eng.tick()
-    oc.cur = 300                                          # кто-то поставил мимо нас
-    eng.tick()
-    assert oc.cur == 0 and eng.snapshot()["oc"]["actual"] == 0
     oc.cur = 300
-    eng.set_mode("auto")
+    eng = _engine_with(oc, tmp_path, mode="quiet")
+    eng.tick(); eng.tick()
+    snap = eng.snapshot()["oc"]
+    assert oc.cur == 300 and oc.resets == 0 and snap["error"] == "" and snap["actual"] == 300
+    eng.shutdown()
+    assert oc.cur == 300 and oc.resets == 0               # и при выходе чужое не трогаем
+
+
+def test_own_overclock_removed_after_crash(tmp_path):
+    """Программу убили с включённым разгоном: метка на диске осталась, при следующем запуске снимаем (с повторами)."""
+    oc = _FlakyOC(fail_resets=0)
+    eng = _engine_with(oc, tmp_path)
     eng.tick()
-    assert oc.cur == 0
+    eng.set_oc_level(2)
+    assert oc.cur == 150 and eng.store.settings.oc_dirty is True
+    del eng                                               # «падение»: без shutdown
+    oc.fail = 1
+    eng2 = _engine_with(oc, tmp_path, mode="quiet")
+    eng2.tick()
+    assert oc.cur == 150 and eng2.snapshot()["oc"]["error"] == "stuck"
+    eng2.tick()
+    assert oc.cur == 0 and eng2.store.settings.oc_dirty is False and eng2.snapshot()["oc"]["error"] == ""
 
 
 def test_leaving_game_mode_removes_overclock_verified(tmp_path):

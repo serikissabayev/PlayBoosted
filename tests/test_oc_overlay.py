@@ -71,9 +71,9 @@ def test_overlay_lines():
 def test_oc_only_in_game_mode_and_reset(tmp_path):
     oc = FakeOC()
     eng = make_engine(tmp_path, oc)
-    assert oc.calls == ["reset"]                       # при старте всегда чистое состояние
+    assert oc.calls == []                              # при старте чужую частоту не трогаем (своей метки нет)
     eng.set_oc_level(2)                                 # режим авто: разгона нет
-    assert eng.snapshot()["oc"]["applied"] == 0 and oc.calls == ["reset"]
+    assert eng.snapshot()["oc"]["applied"] == 0 and oc.calls == []
     eng.set_mode("game")
     assert eng.snapshot()["oc"]["applied"] == 2 and oc.calls[-1] == 5
     eng.set_mode("quiet")                               # вышли из «Игра» -> снят

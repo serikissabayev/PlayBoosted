@@ -72,8 +72,9 @@ class Engine:
         self.oc_applied = 0                       # какой уровень реально стоит
         self.oc_error = ""                        # "" | admin | unsupported | failed
         self.oc_offset = 0
-        self.oc_stuck = False                     # сброс не подтверждён: повторяем каждый тик
+        self.oc_stuck = bool(store.settings.oc_dirty)   # сброс не подтверждён (в т.ч. с прошлого запуска): повторяем каждый тик
         self.oc_actual: int | None = None         # смещение, прочитанное из драйвера
+        self._foreign_logged: int | None = None
         self._oc_fail_at: float | None = None
 
     # ------------------------------------------------------------ журнал
@@ -109,10 +110,8 @@ class Engine:
                     self.tracked[trk.pid] = trk
                     self._log(tr("Восстановлена игра после перезапуска: {label} (PID {pid})", label=trk.label, pid=trk.pid))
             self._empty_since = None if self.tracked else now - 1e9
-            try:
-                self.oc.reset()                   # чистое состояние: прошлый запуск мог упасть с включённым разгоном
-            except Exception:  # noqa: BLE001
-                log.exception("oc reset at start")
+            if self.oc_stuck:                     # прошлый запуск упал или был убит с нашим разгоном: снимаем сразу,
+                self._oc_off()                    # а если не выйдет, повторяем каждый тик до подтверждения
             self._log(tr("Мониторинг запущен. GPU: {gpu}", gpu=self.gpu.status))
 
     def _save_state(self) -> None:
@@ -314,7 +313,8 @@ class Engine:
 
     def shutdown(self) -> None:
         with self.lock:
-            self._oc_off(log_it=False)                # разгон всегда снимается при закрытии программы
+            if self.oc_applied or self.oc_stuck or self.store.settings.oc_dirty:
+                self._oc_off(log_it=False)            # наш разгон всегда снимается при закрытии программы
             if self.store.settings.restore_on_exit and self.applied is not None and not session_ending():
                 self._apply("default")
                 self._log(tr("Выход: возвращён обычный режим питания"))
@@ -344,6 +344,9 @@ class Engine:
             self._log(tr("Разгон GPU снят"))
         if self.oc_error == "stuck":
             self.oc_error = ""
+        if self.store.settings.oc_dirty:
+            self.store.settings.oc_dirty = False
+            self.store.save()
         self.oc_stuck = False
         self.oc_applied = 0
         self.oc_offset = 0
@@ -373,13 +376,14 @@ class Engine:
         want = self.want_oc()
         self.oc_actual = self._read_actual()         # что реально стоит в драйвере (None = драйвер не сообщает)
         if want == 0:
-            leftover = self.oc_actual not in (0, None)
-            if leftover and not self.oc_applied and not self.oc_stuck:
-                self._log(tr("В драйвере осталось смещение частоты GPU +{mhz} МГц при выключенном разгоне, снимаю",
-                             mhz=self.oc_actual))
-            if self.oc_applied or self.oc_stuck or leftover:
+            if self.oc_applied or self.oc_stuck:
                 if self._oc_off():
                     self.oc_actual = self._read_actual()
+            elif self.oc_actual not in (0, None) and self._foreign_logged != self.oc_actual:
+                # смещение поставили не мы (MSI Afterburner и т.п.): чужую настройку не трогаем, только сообщаем
+                self._foreign_logged = self.oc_actual
+                self._log(tr("В драйвере стоит смещение частоты GPU {mhz} МГц, заданное другой программой. PlayBoosted его не трогает",
+                             mhz=self.oc_actual))
             self._oc_fail_at = None
             return
         if want == self.oc_applied and not self.oc_stuck:
@@ -387,6 +391,9 @@ class Engine:
         if self._oc_fail_at is not None and now - self._oc_fail_at < RETRY_APPLY_SEC * 3:
             return
         pct = gpuoc.LEVEL_PERCENT[want]
+        if not self.store.settings.oc_dirty:         # метка на диск ДО разгона: после падения будем знать, что снимать
+            self.store.settings.oc_dirty = True
+            self.store.save()
         code, off = self.oc.apply(pct)
         if code == gpuoc.OK:
             self.oc_applied, self.oc_offset, self.oc_error, self._oc_fail_at = want, off, "", None
@@ -394,6 +401,11 @@ class Engine:
             self._log(tr("Разгон GPU: {name} +{pct}% (+{mhz} МГц)", name=gpuoc.LEVEL_NAMES[want], pct=pct, mhz=off))
         else:
             self.oc_applied, self.oc_error, self._oc_fail_at = 0, code, now
+            if code not in (gpuoc.NO_ADMIN, gpuoc.UNSUPPORTED, gpuoc.LOCKED):
+                self.oc_stuck = True                 # непонятный сбой: частота могла измениться, снимаем с проверкой
+            else:
+                self.store.settings.oc_dirty = False
+                self.store.save()
             self._log({gpuoc.NO_ADMIN: tr("Разгон GPU: нужны права администратора"),
                        gpuoc.UNSUPPORTED: tr("Разгон GPU не поддерживается этой видеокартой или драйвером"),
                        gpuoc.LOCKED: tr("Разгон GPU заблокирован производителем ноутбука или драйвером (допустимое смещение 0 МГц)")

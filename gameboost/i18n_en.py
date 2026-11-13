@@ -295,7 +295,7 @@ EN = {
     'Разгон GPU не удалось включить': 'Failed to enable GPU overclock',
     'Перезапустить': 'Restart',
     'ВНИМАНИЕ: разгон GPU не удалось снять, повторяю. Если не поможет, перезагрузите компьютер': 'WARNING: could not remove the GPU overclock, retrying. If it does not help, restart the computer',
-    'В драйвере осталось смещение частоты GPU +{mhz} МГц при выключенном разгоне, снимаю': 'The driver still has a GPU clock offset of +{mhz} MHz while overclock is off, removing it',
+    'В драйвере стоит смещение частоты GPU {mhz} МГц, заданное другой программой. PlayBoosted его не трогает': 'The driver has a GPU clock offset of {mhz} MHz set by another program. PlayBoosted leaves it alone',
     'Разгон НЕ снят! Перезагрузите компьютер': 'Overclock NOT removed! Restart the computer',
     'Разгон GPU: выкл (в драйвере 0 МГц)': 'GPU overclock: off (driver reports 0 MHz)',
     'Показывать всплывающие подсказки': 'Show tooltips',

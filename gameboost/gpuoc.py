@@ -223,7 +223,6 @@ class HelperOC:
         self.inner = inner
         self.offset = 0
         self._dirty = False
-        self._clean = False                # был ли в этой сессии подтверждённый сброс
 
     def __getattr__(self, name):
         return getattr(self.inner, name)
@@ -240,18 +239,15 @@ class HelperOC:
         return code, off
 
     def reset(self) -> bool:
-        """Сброс через помощника. Показаниям драйвера «смещение 0» не верим, пока сами хоть раз не сбросили."""
+        """Сброс через помощника. Показаниям драйвера «смещение 0» не верим: вызывают нас, только когда есть что снимать."""
         try:
-            cur = self.inner.current_offset()
-            if self._clean and not self._dirty and cur in (0, None):
-                return True                            # мы уже подтверждённо сбросили и с тех пор ничего не ставили
             from . import roothelper
             ok = roothelper.oc(0)[0] == OK
         except Exception:  # noqa: BLE001
             log.exception("oc reset (helper)")
             return False
         if ok:
-            self.offset, self._dirty, self._clean = 0, False, True
+            self.offset, self._dirty = 0, False
         return ok
 
 
@@ -297,7 +293,7 @@ def create_oc():
             from . import roothelper
             if roothelper.available():
                 oc = HelperOC(oc)
-        atexit.register(oc.reset)          # на случай аварийного выхода
+        atexit.register(lambda: oc.reset() if getattr(oc, "_dirty", False) else None)   # аварийный выход с нашим разгоном
         return oc
     except Exception as e:  # noqa: BLE001
         log.info("NVML недоступен: %s", e)

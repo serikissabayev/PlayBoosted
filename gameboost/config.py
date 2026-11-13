@@ -115,6 +115,7 @@ class Settings:
     overlay: bool = False             # оверлей поверх игры: FPS, частоты, температуры
     oc_ack: bool = False              # пользователь один раз согласился с рисками разгона
     oc_level: int = 0                 # разгон GPU: 0 выкл, 1 Low 3%, 2 Medium 5%, 3 High 7%, 4 Critical 10%
+    oc_dirty: bool = False            # мы ставили разгон и ещё не подтвердили его снятие (переживает падение программы)
     ui_ver: int = 0                   # версия оформления; 0 = файл от старой сборки
     # --- антидребезг мыши ---
     mouse_enabled: bool = False
