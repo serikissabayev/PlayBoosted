@@ -147,7 +147,7 @@ class HomePage(QWidget):
         lay.addLayout(mini)
 
         self.running = RunningPanel(ctl)
-        lay.addWidget(self.running, 3)
+        lay.addWidget(self.running, 0)
 
         head = QHBoxLayout()
         head.addWidget(_label(tr("Журнал событий"), "h2", tip=tr("Что делала программа: запуски игр, смена режимов, ошибки")))
@@ -165,8 +165,17 @@ class HomePage(QWidget):
         self.log.setMaximumHeight(120)
         self.log.setMinimumHeight(64)
         lay.addWidget(self.log, 1)
+        self._tail_spacer = QWidget()
+        lay.addWidget(self._tail_spacer, 1)
+        self._lay = lay
+        self.running.expanded_changed.connect(self._on_running_toggled)
         self._last_log_len = 0
         self._last_mode = None
+
+    def _on_running_toggled(self, expanded: bool):
+        self._lay.setStretchFactor(self.running, 3 if expanded else 0)
+        self._lay.setStretchFactor(self._tail_spacer, 0 if expanded else 1)
+        self._tail_spacer.setVisible(not expanded)
 
     def _mini(self, parent_layout, caption, tip="", extra=None):
         f = QFrame()
@@ -569,7 +578,7 @@ class ExclusionsPage(QWidget):
         scroll.setWidgetResizable(True)
         inner = QWidget()
         v = QVBoxLayout(inner)
-        v.setContentsMargins(0, 0, 8, 0)
+        v.setContentsMargins(4, 4, 14, 8)
         v.setSpacing(16)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
@@ -675,7 +684,7 @@ class SettingsPage(QWidget):
         inner = QWidget()
         v = QVBoxLayout(inner)
         v.setSpacing(14)
-        v.setContentsMargins(0, 0, 8, 0)
+        v.setContentsMargins(4, 4, 14, 8)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
 
@@ -118,11 +118,15 @@ class Row(QFrame):
 
 
 class RunningPanel(QWidget):
+    expanded_changed = Signal(bool)
+
     def __init__(self, ctl):
         super().__init__()
         self.ctl = ctl
         self.rows: dict[str, Row] = {}
         self._keys: list[str] = []
+        self._expanded = False
+        self._had_active_game = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
@@ -143,6 +147,11 @@ class RunningPanel(QWidget):
         self.search.setFixedWidth(220)
         self.search.textChanged.connect(lambda *_: self.refresh(force=True))
         head.addWidget(self.search)
+        self.toggle_btn = QPushButton("▾")
+        self.toggle_btn.setObjectName("icon")
+        self.toggle_btn.setToolTip(tr("Показать / скрыть запущенные программы"))
+        self.toggle_btn.clicked.connect(self._toggle_expanded)
+        head.addWidget(self.toggle_btn)
         lay.addLayout(head)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -159,7 +168,24 @@ class RunningPanel(QWidget):
         lay.addWidget(self.scroll, 1)
         lay.addWidget(self.empty)
         self.empty.hide()
+        self._apply_expanded()
         ctl.games_changed.connect(lambda *_: self.refresh(force=True))
+
+    def _toggle_expanded(self):
+        self._set_expanded(not self._expanded)
+
+    def _set_expanded(self, expanded: bool):
+        if self._expanded == expanded:
+            return
+        self._expanded = expanded
+        self._apply_expanded()
+        self.expanded_changed.emit(expanded)
+
+    def _apply_expanded(self):
+        self.toggle_btn.setText("▴" if self._expanded else "▾")
+        self.search.setVisible(self._expanded)
+        self.scroll.setVisible(self._expanded and bool(self._keys))
+        self.empty.setVisible(self._expanded and not self._keys)
 
     # --- данные ---
     def _entries(self) -> list[dict]:
@@ -173,6 +199,10 @@ class RunningPanel(QWidget):
 
     def refresh(self, force: bool = False):
         entries = {e["key"]: e for e in self._entries()}
+        has_active_game = any(e["state"] in ("full", "light") for e in entries.values())
+        if has_active_game and not self._had_active_game:
+            self._set_expanded(False)
+        self._had_active_game = has_active_game
         q = self.search.text().strip().lower()
         if q:
             keys = sorted((k for k, e in entries.items() if q in e["name"].lower() or q in (e["exe"] or "").lower()),
@@ -208,8 +238,8 @@ class RunningPanel(QWidget):
             self.vbox.addWidget(self.rows[k])
         self.vbox.addStretch(1)
         self._keys = list(keys)
-        self.empty.setVisible(not keys)
-        self.scroll.setVisible(bool(keys))
+        self.empty.setVisible(self._expanded and not keys)
+        self.scroll.setVisible(self._expanded and bool(keys))
 
     # --- действия ---
     def act(self, key: str, e: dict):

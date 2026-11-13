@@ -30,7 +30,7 @@ if errorlevel 1 goto :err
 echo Building PlayBoosted.exe, this takes 1-3 minutes...
 "%VENV%\Scripts\python.exe" -m pip install pyinstaller
 if errorlevel 1 goto :err
-"%VENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --contents-directory lib --name PlayBoosted --icon "%~dp0icon.ico" --add-data "gameboost\ui\fonts;gameboost\ui\fonts" --hidden-import win32pdh --hidden-import win32api --hidden-import pywintypes main.py
+"%VENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --contents-directory lib --name PlayBoosted --icon "%~dp0icon.ico" --add-data "gameboost\ui\fonts;gameboost\ui\fonts" --add-data "gameboost\ui\app_icon.png;gameboost\ui" --add-data "gameboost\ui\assets;gameboost\ui\assets" --hidden-import win32pdh --hidden-import win32api --hidden-import pywintypes main.py
 if errorlevel 1 goto :err
 copy /y "legal\*.txt" "dist\PlayBoosted\" >nul
 copy /y "steam\installscript.vdf" "dist\PlayBoosted\" >nul

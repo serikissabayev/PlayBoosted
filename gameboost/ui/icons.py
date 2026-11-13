@@ -97,6 +97,27 @@ def _leaf(p: QPainter, rect: QRectF):
 
 
 def mode_pixmap(mode: str, size: int = 64, ok: bool = True) -> QPixmap:
+    from pathlib import Path
+    asset_name = "mode_game.png" if mode == "game" else "mode_light.png" if mode == "light" else "mode_quiet.png"
+    asset = Path(__file__).with_name("assets") / asset_name
+    if asset.exists():
+        base = QPixmap(str(asset))
+        if not base.isNull():
+            pm = base.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+            if not ok:
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                r = max(8.0, size * 0.28)
+                cx, cy = size - r * 0.65, size - r * 0.65
+                p.setBrush(QBrush(QColor(RED)))
+                p.setPen(QPen(QColor("#0b0e14"), max(1.0, size * 0.03)))
+                p.drawEllipse(QPointF(cx, cy), r * 0.55, r * 0.55)
+                p.setPen(QPen(QColor("white"), max(1.5, size * 0.05), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(QPointF(cx, cy - r * 0.22), QPointF(cx, cy + r * 0.05))
+                p.drawPoint(QPointF(cx, cy + r * 0.24))
+                p.end()
+            return pm
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -128,21 +149,20 @@ def mode_icon(mode: str, ok: bool = True) -> QIcon:
 
 
 def app_icon(size: int = 256) -> QIcon:
+    from pathlib import Path
+    png = Path(__file__).with_name("app_icon.png")
+    if not png.exists():
+        png = Path(__file__).resolve().parents[2] / "icon.ico"
+    if png.exists():
+        base = QPixmap(str(png))
+        if not base.isNull():
+            ic = QIcon()
+            for s in (16, 24, 32, 44, 48, 64, 128, size):
+                ic.addPixmap(base.scaled(s, s, Qt.AspectRatioMode.KeepAspectRatio,
+                                         Qt.TransformationMode.SmoothTransformation))
+            return ic
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    g = QLinearGradient(0, 0, size, size)
-    g.setColorAt(0, QColor("#27272a"))
-    g.setColorAt(1, QColor("#09090b"))
-    p.setBrush(QBrush(g))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawRoundedRect(QRectF(size * .04, size * .04, size * .92, size * .92), size * .22, size * .22)
-    fillg = QLinearGradient(size * .1, size * .85, size * .9, size * .15)
-    fillg.setColorAt(0, QColor("#2dd4bf"))
-    fillg.setColorAt(1, QColor("#86e04a"))
-    _pad(p, QRectF(size * .14, size * .24, size * .72, size * .64), cut="#0f1012", fill=QBrush(fillg))
-    p.end()
     ic = QIcon()
     ic.addPixmap(pm)
     return ic

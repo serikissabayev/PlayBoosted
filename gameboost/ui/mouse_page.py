@@ -33,7 +33,7 @@ class MousePage(QWidget):
         scroll.setWidgetResizable(True)
         inner = QWidget()
         v = QVBoxLayout(inner)
-        v.setContentsMargins(0, 0, 8, 0)
+        v.setContentsMargins(4, 4, 14, 8)
         v.setSpacing(16)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
