@@ -76,7 +76,10 @@ def main(argv: list[str]) -> int:
             print("unsupported 0")
             return 0
         if val == 0:
-            print("ok 0" if dev._set(0) == 0 else "failed 0")
+            dev._dirty = True                        # требуем настоящий успешный сброс, а не «и так ноль»
+            ok = dev.reset()
+            cur = dev.current_offset()
+            print("ok 0" if ok else f"failed {cur if cur is not None else 0}")
             return 0
         code, off = dev.apply(val)
         print(f"{code} {off}")

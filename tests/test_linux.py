@@ -307,3 +307,135 @@ def test_linux_cpu_limit_through_helper(monkeypatch, tmp_path):
     assert p._set_cpu_max(30) == (True, "cpu max 30% (helper)")
     assert p._set_cpu_max(30)[0] and calls == [30]                      # то же значение второй раз не отправляем
     assert p._set_cpu_max(100)[0] and calls == [30, 100]
+
+
+# ------------------------------------------------------------------ сброс разгона обязан быть подтверждён
+class _FlakyOC:
+    """Разгон ставится, а сброс первые N раз не срабатывает (отказ polkit, сбой драйвера)."""
+    available, vendor, name = True, "NVIDIA", "Flaky"
+
+    def __init__(self, fail_resets):
+        self.cur, self.fail, self.resets = 0, fail_resets, 0
+
+    def apply(self, pct):
+        self.cur = 150
+        return "ok", 150
+
+    def reset(self):
+        self.resets += 1
+        if self.fail > 0:
+            self.fail -= 1
+            return False
+        self.cur = 0
+        return True
+
+    def current_offset(self):
+        return self.cur
+
+    def temperature(self):
+        return 60
+
+
+def _engine_with(oc, tmp_path, mode="game"):
+    from gameboost.config import Store
+    from gameboost.engine import Engine
+    from gameboost.gpu import FakeGpuMonitor
+    from gameboost.power import DryRunPower
+    store = Store(tmp_path / "cfg")
+    store.settings.mode = mode
+    return Engine(store, DryRunPower(), FakeGpuMonitor(), lister=lambda: [], oc=oc, state_file=tmp_path / "st.json")
+
+
+def test_knob_off_retries_until_overclock_really_removed(tmp_path):
+    """Крутилку выключили, а сброс не прошёл: программа НЕ пишет «выкл», показывает тревогу и повторяет до успеха."""
+    oc = _FlakyOC(fail_resets=0)
+    eng = _engine_with(oc, tmp_path)
+    eng.tick()
+    eng.set_oc_level(3)
+    assert oc.cur == 150 and eng.snapshot()["oc"]["applied"] == 3
+    oc.fail = 2
+    eng.set_oc_level(0)                                   # крутилка в OFF, сброс №1 не сработал
+    snap = eng.snapshot()["oc"]
+    assert oc.cur == 150 and snap["error"] == "stuck" and snap["applied"] == 3
+    eng.tick()                                            # сброс №2 не сработал
+    assert oc.cur == 150 and eng.snapshot()["oc"]["error"] == "stuck"
+    eng.tick()                                            # сброс №3 прошёл
+    snap = eng.snapshot()["oc"]
+    assert oc.cur == 0 and snap["error"] == "" and snap["applied"] == 0 and snap["actual"] == 0
+    n = oc.resets
+    eng.tick()
+    assert oc.resets == n                                 # дальше зря не дёргаем
+
+
+def test_leftover_offset_is_removed_when_knob_is_off(tmp_path):
+    """Смещение осталось в драйвере от прошлого запуска или другой копии: находим и снимаем сами."""
+    oc = _FlakyOC(fail_resets=0)
+    eng = _engine_with(oc, tmp_path, mode="quiet")
+    eng.tick()
+    oc.cur = 300                                          # кто-то поставил мимо нас
+    eng.tick()
+    assert oc.cur == 0 and eng.snapshot()["oc"]["actual"] == 0
+    oc.cur = 300
+    eng.set_mode("auto")
+    eng.tick()
+    assert oc.cur == 0
+
+
+def test_leaving_game_mode_removes_overclock_verified(tmp_path):
+    oc = _FlakyOC(fail_resets=0)
+    eng = _engine_with(oc, tmp_path)
+    eng.tick()
+    eng.set_oc_level(2)
+    assert oc.cur == 150
+    oc.fail = 1
+    eng.set_mode("quiet")
+    eng.tick()
+    eng.tick()
+    assert oc.cur == 0 and eng.snapshot()["oc"]["applied"] == 0
+
+
+def test_nvml_reset_zeroes_both_driver_calls_and_verifies():
+    """Сброс идёт через оба вызова драйвера и проверяется чтением; непрошедший сброс возвращает False."""
+    from gameboost import gpuoc
+
+    class Drv(_FakeNvml):
+        def __init__(self, allow, sticky=False):
+            super().__init__(allow)
+            self.old_calls, self.sticky = [], sticky
+
+        def nvmlDeviceSetGpcClkVfOffset(self, h, v):
+            if not self.allow:
+                return 4
+            self.old_calls.append(v.value)
+            return 0
+
+        def nvmlDeviceSetClockOffsets(self, h, ref):
+            if self.sticky and ref._obj.clockOffsetMHz == 0:
+                return 0                                  # драйвер ответил «успех», но частоту не вернул
+            return super().nvmlDeviceSetClockOffsets(h, ref)
+
+    d = Drv(allow=True)
+    oc = gpuoc.NvmlOC(d)
+    assert oc.apply(5) == ("ok", 150) and d.cur == 150
+    assert oc.reset() is True and d.cur == 0 and d.old_calls == [0]
+    d = Drv(allow=True, sticky=True)
+    oc = gpuoc.NvmlOC(d)
+    oc.apply(5)
+    assert oc.reset() is False and d.cur == 150           # не подтверждено: честно сообщаем
+    d = Drv(allow=False)
+    assert gpuoc.NvmlOC(d).reset() is True                # ничего не ставили и стоит ноль: всё в порядке
+    d.cur = 150
+    assert gpuoc.NvmlOC(d).reset() is False               # стоит чужое смещение, а прав снять нет
+
+
+def test_helper_reset_does_not_trust_zero_reading(monkeypatch, tmp_path):
+    """Первый сброс в сессии всегда идёт через помощника, даже если драйвер при чтении отвечает «0»."""
+    from gameboost import gpuoc
+    drv_user, drv_root = _FakeNvml(allow=False), _FakeNvml(allow=True)
+    state = _wire_helper(monkeypatch, tmp_path, drv_root)
+    oc = gpuoc.HelperOC(gpuoc.NvmlOC(drv_user))
+    drv_root.cur = 150                                    # реально разогнано, а обычному пользователю драйвер врёт «0»
+    assert oc.reset() is True and drv_root.cur == 0 and state["calls"] == [("oc", "0")]
+    oc.apply(5)
+    assert drv_root.cur == 150
+    assert oc.reset() is True and drv_root.cur == 0       # после своего разгона сбрасываем всегда, чтение не спрашиваем

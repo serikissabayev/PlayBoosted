@@ -47,8 +47,11 @@ class NullOC:
     def apply(self, percent: float) -> tuple[str, int]:
         return self.reason, 0
 
-    def reset(self) -> None:
-        pass
+    def reset(self) -> bool:
+        return True
+
+    def current_offset(self) -> int | None:
+        return None
 
 
 def _clock_offset_struct():
@@ -78,6 +81,7 @@ class NvmlOC:
     def __init__(self, lib):
         self.lib = lib
         self.offset = 0
+        self._dirty = False                # мы ставили ненулевое смещение и ещё не подтвердили сброс
         self.handle = None
         self.name = ""
         self.max_clock = 0
@@ -126,7 +130,30 @@ class NvmlOC:
             s = _new_offset()
             if fn(self.handle, ct.byref(s)) == 0:
                 return int(s.clockOffsetMHz)
+        old = getattr(self.lib, "nvmlDeviceGetGpcClkVfOffset", None)   # старый API
+        if old is not None:
+            v = ct.c_int()
+            if old(self.handle, ct.byref(v)) == 0:
+                return int(v.value)
         return None
+
+    def _zero(self) -> bool:
+        """Снять разгон наверняка: ноль через ОБА вызова драйвера (каким бы ни ставили), затем проверка чтением."""
+        ct = self._c()
+        rcs = []
+        fn = getattr(self.lib, "nvmlDeviceSetClockOffsets", None)
+        if fn is not None:
+            s = _new_offset()
+            s.clockOffsetMHz = 0
+            rcs.append(fn(self.handle, ct.byref(s)))
+        old = getattr(self.lib, "nvmlDeviceSetGpcClkVfOffset", None)
+        if old is not None:
+            rcs.append(old(self.handle, ct.c_int(0)))
+        cur = self.current_offset()
+        if any(rc == 0 for rc in rcs):
+            return cur in (0, None)
+        log.info("oc zero: driver refused %s, current offset %s", rcs, cur)
+        return (not self._dirty) and cur in (0, None)     # отказ не страшен, только если мы сами ничего не ставили
 
     def _set(self, off: int) -> int:
         """Ставит смещение: сначала новый nvmlDeviceSetClockOffsets, затем старый (устаревший) вызов."""
@@ -157,16 +184,20 @@ class NvmlOC:
         rc = self._set(off)
         if rc == 0:
             self.offset = off
+            self._dirty = self._dirty or off != 0
             return OK, off
         return {4: NO_ADMIN, 3: UNSUPPORTED, 13: UNSUPPORTED}.get(rc, FAILED), 0
 
-    def reset(self) -> None:
+    def reset(self) -> bool:
+        """True только если сброс подтверждён. False = разгон мог остаться, вызывающий обязан повторить."""
         try:
-            if self.handle is not None:
-                self._set(0)
-            self.offset = 0
+            ok = self._zero() if self.handle is not None else True
         except Exception:  # noqa: BLE001
             log.exception("oc reset")
+            return False
+        if ok:
+            self.offset, self._dirty = 0, False
+        return ok
 
     def temperature(self) -> int | None:
         """Температура ядра GPU, °C (для предохранителя разгона)."""
@@ -192,6 +223,7 @@ class HelperOC:
         self.inner = inner
         self.offset = 0
         self._dirty = False
+        self._clean = False                # был ли в этой сессии подтверждённый сброс
 
     def __getattr__(self, name):
         return getattr(self.inner, name)
@@ -202,21 +234,25 @@ class HelperOC:
         if rng is not None and rng[1] <= 0:
             return LOCKED, 0
         code, off = roothelper.oc(int(percent))
+        self._dirty = True                 # даже при ошибке: помощник мог успеть поставить частоту
         if code == OK:
-            self.offset, self._dirty = off, off != 0
+            self.offset = off
         return code, off
 
-    def reset(self) -> None:
+    def reset(self) -> bool:
+        """Сброс через помощника. Показаниям драйвера «смещение 0» не верим, пока сами хоть раз не сбросили."""
         try:
             cur = self.inner.current_offset()
-            if cur == 0 or (cur is None and not self._dirty):
-                self.offset, self._dirty = 0, False
-                return
+            if self._clean and not self._dirty and cur in (0, None):
+                return True                            # мы уже подтверждённо сбросили и с тех пор ничего не ставили
             from . import roothelper
-            if roothelper.oc(0)[0] == OK:
-                self.offset, self._dirty = 0, False
+            ok = roothelper.oc(0)[0] == OK
         except Exception:  # noqa: BLE001
             log.exception("oc reset (helper)")
+            return False
+        if ok:
+            self.offset, self._dirty, self._clean = 0, False, True
+        return ok
 
 
 def _load_nvml():

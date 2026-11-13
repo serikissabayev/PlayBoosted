@@ -256,6 +256,8 @@ class HomePage(QWidget):
             txt = tr("Разгон GPU недоступен для этой видеокарты")
             if oc["vendor"] == "AMD":
                 txt = tr("AMD Radeon найдена, разгон для неё пока не включён")
+        elif oc["error"] == "stuck":
+            txt = tr("Разгон НЕ снят! Перезагрузите компьютер")
         elif not game:
             txt = tr("Разгон GPU: выберите режим «Игра»")
         elif oc["error"] == "admin":
@@ -268,6 +270,8 @@ class HomePage(QWidget):
             txt = tr("Разгон не включился, см. журнал")
         elif oc["applied"]:
             txt = tr("Разгон GPU: {name} +{pct}% (+{mhz} МГц)", name=name, pct=pct, mhz=oc["offset"])
+        elif oc.get("actual") == 0:
+            txt = tr("Разгон GPU: выкл (в драйвере 0 МГц)")
         else:
             txt = tr("Разгон GPU: выкл")
         self.oc_caption.setText(txt)

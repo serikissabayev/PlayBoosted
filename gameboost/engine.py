@@ -72,6 +72,8 @@ class Engine:
         self.oc_applied = 0                       # какой уровень реально стоит
         self.oc_error = ""                        # "" | admin | unsupported | failed
         self.oc_offset = 0
+        self.oc_stuck = False                     # сброс не подтверждён: повторяем каждый тик
+        self.oc_actual: int | None = None         # смещение, прочитанное из драйвера
         self._oc_fail_at: float | None = None
 
     # ------------------------------------------------------------ журнал
@@ -325,15 +327,34 @@ class Engine:
         s = self.store.settings
         return self.oc_level if s.mode == "game" else 0
 
-    def _oc_off(self, log_it: bool = True) -> None:
+    def _oc_off(self, log_it: bool = True) -> bool:
+        """Снять разгон. Считаем его снятым ТОЛЬКО после подтверждения; иначе состояние «stuck» и повторы."""
         try:
-            self.oc.reset()
+            ok = self.oc.reset() is not False
         except Exception:  # noqa: BLE001
             log.exception("oc reset")
-        if self.oc_applied and log_it:
+            ok = False
+        if not ok:
+            if self.oc_error != "stuck":
+                self._log(tr("ВНИМАНИЕ: разгон GPU не удалось снять, повторяю. Если не поможет, перезагрузите компьютер"))
+            self.oc_error = "stuck"
+            self.oc_stuck = True
+            return False
+        if (self.oc_applied or self.oc_stuck) and log_it:
             self._log(tr("Разгон GPU снят"))
+        if self.oc_error == "stuck":
+            self.oc_error = ""
+        self.oc_stuck = False
         self.oc_applied = 0
         self.oc_offset = 0
+        return True
+
+    def _read_actual(self) -> int | None:
+        try:
+            fn = getattr(self.oc, "current_offset", None)
+            return fn() if fn is not None else None
+        except Exception:  # noqa: BLE001
+            return None
 
     def _sync_oc(self, now: float) -> None:
         if self.oc_applied:                          # предохранитель: перегрев снимает разгон до ручного включения
@@ -350,11 +371,18 @@ class Engine:
                 self._log(tr("Разгон GPU снят: видеокарта нагрелась до {t}°C (предел {lim}°C)", t=t, lim=gpuoc.TEMP_LIMIT_C))
                 return
         want = self.want_oc()
-        if want == self.oc_applied:
-            return
+        self.oc_actual = self._read_actual()         # что реально стоит в драйвере (None = драйвер не сообщает)
         if want == 0:
-            self._oc_off()
+            leftover = self.oc_actual not in (0, None)
+            if leftover and not self.oc_applied and not self.oc_stuck:
+                self._log(tr("В драйвере осталось смещение частоты GPU +{mhz} МГц при выключенном разгоне, снимаю",
+                             mhz=self.oc_actual))
+            if self.oc_applied or self.oc_stuck or leftover:
+                if self._oc_off():
+                    self.oc_actual = self._read_actual()
             self._oc_fail_at = None
+            return
+        if want == self.oc_applied and not self.oc_stuck:
             return
         if self._oc_fail_at is not None and now - self._oc_fail_at < RETRY_APPLY_SEC * 3:
             return
@@ -362,6 +390,7 @@ class Engine:
         code, off = self.oc.apply(pct)
         if code == gpuoc.OK:
             self.oc_applied, self.oc_offset, self.oc_error, self._oc_fail_at = want, off, "", None
+            self.oc_stuck = False
             self._log(tr("Разгон GPU: {name} +{pct}% (+{mhz} МГц)", name=gpuoc.LEVEL_NAMES[want], pct=pct, mhz=off))
         else:
             self.oc_applied, self.oc_error, self._oc_fail_at = 0, code, now
@@ -394,7 +423,7 @@ class Engine:
                 "top_gpu": list(self.top_gpu),
                 "power_ok": self.last_ok,
                 "oc": {"want": self.want_oc(), "applied": self.oc_applied, "offset": self.oc_offset,
-                       "error": self.oc_error, "vendor": getattr(self.oc, "vendor", ""),
+                       "error": self.oc_error, "actual": self.oc_actual, "vendor": getattr(self.oc, "vendor", ""),
                        "name": getattr(self.oc, "name", ""), "available": bool(getattr(self.oc, "available", False)),
                        "level": self.oc_level},
                 "log": [f"{ts}  {retr(m)}" for ts, m in self.logbuf],
