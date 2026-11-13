@@ -50,7 +50,16 @@ def _relaunch_pkexec() -> bool:
     cmd = pkexec_command(sys.argv, dict(os.environ), bool(getattr(sys, "frozen", False)), sys.executable,
                          os.path.expanduser("~"))
     try:
-        subprocess.Popen(cmd, start_new_session=True)
-        return True
+        from ..config import data_dir
+        log = open(data_dir() / "elevated.log", "ab")
+    except Exception:  # noqa: BLE001
+        log = subprocess.DEVNULL
+    try:
+        proc = subprocess.Popen(cmd, start_new_session=True, stdout=log, stderr=log)
     except OSError:
         return False
+    try:
+        proc.wait(timeout=2.5)        # отказ в пароле / ошибка pkexec видны сразу; живой процесс = ждёт пароль или стартовал
+    except subprocess.TimeoutExpired:
+        return True
+    return proc.returncode == 0

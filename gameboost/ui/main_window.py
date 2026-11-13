@@ -403,6 +403,8 @@ class MainWindow(QMainWindow):
                        tr("Перезапустить"), tr("Не сейчас")):
             if relaunch_as_admin():
                 self.quit_app()
+            else:
+                self.toast(tr("Не удалось получить права администратора"))
 
     # ------------------------------------------------------------ уведомления и вопросы
     def toast(self, text: str):

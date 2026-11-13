@@ -105,7 +105,7 @@ def _main() -> int:
         return 0
 
     if args.elevated:
-        time.sleep(2.5)                  # дать старой копии закрыться и отпустить блокировку
+        time.sleep(1.0)
     from PySide6.QtCore import QLockFile
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
@@ -124,7 +124,14 @@ def _main() -> int:
     # один экземпляр: второй запуск лишь показывает окно первого
     lock = QLockFile(str(data_dir() / "gameboost.lock"))
     lock.setStaleLockTime(0)
-    if not lock.tryLock(100):
+    got = lock.tryLock(100)
+    if not got and args.elevated:        # старая копия ещё закрывается: ждём освобождения блокировки до 20 с
+        for _ in range(40):
+            time.sleep(0.5)
+            if lock.tryLock(100):
+                got = True
+                break
+    if not got:
         sock = QLocalSocket()
         sock.connectToServer(SOCKET_NAME)
         if sock.waitForConnected(500):

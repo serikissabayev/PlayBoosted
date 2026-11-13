@@ -294,6 +294,7 @@ EN = {
     'Для разгона нужны права администратора. Перезапустить PlayBoosted от имени администратора?': 'Overclocking needs administrator rights. Restart PlayBoosted as administrator?',
     'Разгон GPU не удалось включить': 'Failed to enable GPU overclock',
     'Перезапустить': 'Restart',
+    'Не удалось получить права администратора': 'Could not get administrator rights',
     'Включить': 'Enable',
     'AMD Radeon найдена, разгон для неё пока не включён': 'AMD Radeon found, overclocking for it is not enabled yet',
     'Critical: +10% к частоте видеокарты. Это риск нестабильности, перегрева и вылетов игры. Гарантия может не покрывать последствия. Включить?': 'Critical: +10% to the GPU clock. This risks instability, overheating and game crashes. The warranty may not cover the consequences. Enable?',
