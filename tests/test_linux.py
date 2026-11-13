@@ -169,22 +169,3 @@ def test_nvml_loader_uses_linux_library(monkeypatch):
 def test_sensors_extra_linux_shape():
     d = sensors.read_extra_linux()
     assert set(d) == {"cpu_temp", "cpu_power", "bat_watts", "bat_charging"}
-
-
-def test_shift_alt_chord_detector():
-    from PySide6.QtCore import Qt
-    from gameboost.ui.langswitch import ChordDetector
-    S, A, X = Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_A
-    d = ChordDetector()
-    d.press(S); d.press(A)
-    assert d.release(A) is True            # сработало один раз
-    assert d.release(S) is False
-    d.press(S); d.press(A); d.press(X)     # между ними нажали другую клавишу: не язык
-    assert d.release(A) is False and d.release(S) is False
-    d.press(S)                              # только Shift
-    assert d.release(S) is False
-    d.press(A)                              # только Alt
-    assert d.release(A) is False
-    d.press(S); d.press(A)
-    assert d.release(S) is True and d.release(A) is False    # порядок отпускания не важен
-

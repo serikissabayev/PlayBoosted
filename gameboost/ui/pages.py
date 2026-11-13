@@ -756,7 +756,7 @@ class SettingsPage(QWidget):
         lang_row = QHBoxLayout()
         lang_row.addWidget(_label(tr("Язык")))
         self.lang = QComboBox()
-        self.lang.setToolTip(tr("Язык интерфейса. Применяется сразу, перезапуск не нужен. Быстро: Shift+Alt в окне программы"))
+        self.lang.setToolTip(tr("Язык интерфейса. Применяется сразу, перезапуск не нужен"))
         self.lang.addItem(tr("Авто (как в системе)"), "auto")
         self.lang.addItem("Русский", "ru")
         self.lang.addItem("English", "en")
