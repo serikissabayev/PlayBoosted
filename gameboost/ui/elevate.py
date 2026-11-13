@@ -54,12 +54,17 @@ def _relaunch_pkexec() -> bool:
         log = open(data_dir() / "elevated.log", "ab")
     except Exception:  # noqa: BLE001
         log = subprocess.DEVNULL
+    if shutil.which("xhost") and os.environ.get("DISPLAY"):
+        try:                             # разрешаем root рисовать на нашем экране (нужно под Wayland/XWayland)
+            subprocess.run(["xhost", "+si:localuser:root"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # pkexec отменяет запрос пароля, если умер вызвавший его процесс. Поэтому запускаем через отдельную
+    # оболочку-посредника, а старая копия программы НЕ закрывается сама: её попросит выйти новая копия.
     try:
-        proc = subprocess.Popen(cmd, start_new_session=True, stdout=log, stderr=log)
+        subprocess.Popen(["sh", "-c", '"$@"; rc=$?; exit $rc', "sh"] + cmd, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        return True
     except OSError:
         return False
-    try:
-        proc.wait(timeout=2.5)        # отказ в пароле / ошибка pkexec видны сразу; живой процесс = ждёт пароль или стартовал
-    except subprocess.TimeoutExpired:
-        return True
-    return proc.returncode == 0

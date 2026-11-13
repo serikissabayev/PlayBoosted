@@ -85,6 +85,22 @@ def selftest(args) -> int:
     return 0
 
 
+def _give_back_files() -> None:
+    """После работы от root (Linux) возвращаем файлы настроек владельцу папки, иначе обычный запуск их не запишет."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    try:
+        d = data_dir()
+        st = os.stat(d)
+        for f in d.rglob("*"):
+            try:
+                os.chown(f, st.st_uid, st.st_gid)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def _main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--minimized", action="store_true", help="запуск сразу в трей")
@@ -125,7 +141,13 @@ def _main() -> int:
     lock = QLockFile(str(data_dir() / "gameboost.lock"))
     lock.setStaleLockTime(0)
     got = lock.tryLock(100)
-    if not got and args.elevated:        # старая копия ещё закрывается: ждём освобождения блокировки до 20 с
+    if not got and args.elevated:        # просим старую копию выйти и ждём освобождения блокировки до 20 с
+        sock = QLocalSocket()
+        sock.connectToServer(SOCKET_NAME)
+        if sock.waitForConnected(1000):
+            sock.write(b"quit")
+            sock.waitForBytesWritten(1000)
+            sock.disconnectFromServer()
         for _ in range(40):
             time.sleep(0.5)
             if lock.tryLock(100):
@@ -169,7 +191,12 @@ def _main() -> int:
     def on_conn():
         c = server.nextPendingConnection()
         if c:
-            c.readyRead.connect(win.show_window)
+            def on_data(c=c):
+                if bytes(c.readAll()).startswith(b"quit"):
+                    win.quit_app()
+                else:
+                    win.show_window()
+            c.readyRead.connect(on_data)
     server.newConnection.connect(on_conn)
 
     ctl.start()
@@ -185,6 +212,7 @@ def _main() -> int:
     log.info("PlayBoosted %s запущен", APP_VERSION)
     code = app.exec()
     lock.unlock()
+    _give_back_files()
     return code
 
 

@@ -294,6 +294,7 @@ EN = {
     'Для разгона нужны права администратора. Перезапустить PlayBoosted от имени администратора?': 'Overclocking needs administrator rights. Restart PlayBoosted as administrator?',
     'Разгон GPU не удалось включить': 'Failed to enable GPU overclock',
     'Перезапустить': 'Restart',
+    'Введите пароль в окне системы. Программа перезапустится сама.': 'Enter your password in the system dialog. The app will restart itself.',
     'Не удалось получить права администратора': 'Could not get administrator rights',
     'Включить': 'Enable',
     'AMD Radeon найдена, разгон для неё пока не включён': 'AMD Radeon found, overclocking for it is not enabled yet',
