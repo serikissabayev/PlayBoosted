@@ -12,7 +12,7 @@ VERSION=$(python3 -c "import re;print(re.search(r'APP_VERSION\s*=\s*\"([^\"]+)\"
 
 rm -rf build dist
 "$VENV/bin/python" -m PyInstaller --noconfirm --clean --windowed --onedir --contents-directory lib \
-  --name PlayBoosted --add-data "gameboost/ui/fonts:gameboost/ui/fonts" main.py
+  --name PlayBoosted --add-data "gameboost/ui/fonts:gameboost/ui/fonts" --add-data "gameboost/ui/app_icon.png:gameboost/ui" --add-data "gameboost/ui/assets:gameboost/ui/assets" main.py
 
 PKG="build/deb/playboosted_${VERSION}_amd64"
 rm -rf "$PKG"

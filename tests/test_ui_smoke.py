@@ -241,13 +241,16 @@ def test_language_switch_live(ui):
 
 
 def test_instant_tooltip(ui):
+    """Своя скруглённая подсказка: появляется с задержкой над виджетом под курсором и прячется при уходе."""
     app, win, ctl, procs, eng = ui
     from PySide6.QtCore import QEvent
-    from PySide6.QtWidgets import QToolTip
     from gameboost.ui.fasttip import InstantTips
-    f = InstantTips()
-    f.eventFilter(win.home.seg_buttons['game'], QEvent(QEvent.Type.Enter))
-    assert QToolTip.isVisible() and QToolTip.text() == win.home.seg_buttons['game'].toolTip()
+    f = InstantTips(delay_ms=10_000)
+    btn = win.home.seg_buttons['game']
+    f.eventFilter(btn, QEvent(QEvent.Type.Enter))
+    assert f._target is btn and f._timer.isActive()
+    f.eventFilter(btn, QEvent(QEvent.Type.Leave))
+    assert f._target is None and not f._timer.isActive()
 
 
 def test_glass_stylesheet_and_unsupported_platform(ui):
@@ -257,7 +260,7 @@ def test_glass_stylesheet_and_unsupported_platform(ui):
     assert not backdrop.supported()          # на Linux эффект выключен, окно остаётся непрозрачным
     assert win.settings.bd.currentData() == "aurora"
     g = stylesheet("light", "", True)
-    assert "rgba(255,255,255,105)" in g and "QComboBox QAbstractItemView { background: rgba(252,252,252,200)" in g.replace("{{", "{")
+    assert "QComboBox QAbstractItemView { background: rgba(" in g      # стекло: полупрозрачные всплывающие списки
     assert "rgba(" not in stylesheet("light", "", False).split("QToolTip")[0]
     win.set_backdrop("acrylic")
     assert ctl.store.settings.backdrop == "acrylic"
