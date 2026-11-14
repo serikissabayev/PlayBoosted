@@ -1,4 +1,4 @@
-"""Глобальная горячая клавиша Windows (RegisterHotKey) в отдельном потоке. Сигнал приходит в поток интерфейса."""
+"""Глобальные горячие клавиши (Windows: RegisterHotKey, Linux: XGrabKey) в отдельном потоке. Сигналы приходят в поток интерфейса."""
 from __future__ import annotations
 
 import logging
@@ -13,10 +13,20 @@ MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0002, 0x0004, 0x4000
 VK_0 = 0x30
 WM_HOTKEY, WM_QUIT = 0x0312, 0x0012
 TEXT = "Ctrl+Shift+0"
+TEXT_OC_UP, TEXT_OC_DOWN = "Ctrl+Shift+PgUp", "Ctrl+Shift+PgDown"
+
+# имя -> (код клавиши Windows, keysym X11). Модификаторы у всех одни: Ctrl+Shift
+KEYS = {
+    "overlay": (0x30, 0x30),          # 0
+    "oc_up": (0x21, 0xFF55),          # Page Up
+    "oc_down": (0x22, 0xFF56),        # Page Down
+}
+REPEAT_GUARD_S = 0.25                 # X11 шлёт автоповтор при удержании: одно нажатие = один шаг
 
 
 class GlobalHotkey(QObject):
-    pressed = Signal()
+    pressed = Signal()                # Ctrl+Shift+0 (оверлей), оставлено для совместимости
+    triggered = Signal(str)           # имя из KEYS
 
     def __init__(self, mods: int = MOD_CONTROL | MOD_SHIFT, vk: int = VK_0):
         super().__init__()
@@ -24,7 +34,22 @@ class GlobalHotkey(QObject):
         self._tid = 0
         self._thread: threading.Thread | None = None
         self.ok = False
+        self.failed: list[str] = []   # какие сочетания не удалось занять
         self._stop_flag = False
+        self._last: dict[str, float] = {}
+
+    def _fire(self, name: str, now: float | None = None) -> bool:
+        """Сообщить о нажатии, отсекая автоповтор. Возвращает, было ли событие отправлено."""
+        import time
+        now = time.monotonic() if now is None else now
+        if now - self._last.get(name, -1e9) < REPEAT_GUARD_S:
+            self._last[name] = now    # удержание продлевает паузу
+            return False
+        self._last[name] = now
+        self.triggered.emit(name)
+        if name == "overlay":
+            self.pressed.emit()
+        return True
 
     def start(self) -> None:
         if self._thread:
@@ -67,23 +92,43 @@ class GlobalHotkey(QObject):
         if not d:
             return
         root = x.XDefaultRootWindow(d)
-        code = x.XKeysymToKeycode(d, 0x30)             # XK_0
         mods = 0x4 | 0x1                               # Control | Shift
-        for extra in (0, 0x2, 0x10, 0x12):             # с учётом CapsLock / NumLock
-            x.XGrabKey(d, code, mods | extra, root, 1, 1, 1)
+        codes: dict[int, str] = {}
+        for name, (_vk, keysym) in KEYS.items():
+            code = x.XKeysymToKeycode(d, keysym)
+            if not code:
+                self.failed.append(name)
+                continue
+            failed.clear()
+            for extra in (0, 0x2, 0x10, 0x12):         # с учётом CapsLock / NumLock
+                x.XGrabKey(d, code, mods | extra, root, 1, 1, 1)
+            x.XSync(d, 0)
+            if failed:
+                self.failed.append(name)
+                log.warning("XGrabKey %s не удалось (занято?)", name)
+            else:
+                codes[int(code)] = name
         x.XSelectInput(d, root, 1)                     # KeyPressMask
         x.XSync(d, 0)
-        if failed:
-            log.warning("XGrabKey %s не удалось (занято?)", TEXT)
+        if not codes:
             return
-        self.ok = True
+        self.ok = "overlay" in codes.values()
         self._stop_flag = False
+
+        class XKeyEvent(ctypes.Structure):
+            _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                        ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("root", ctypes.c_ulong),
+                        ("subwindow", ctypes.c_ulong), ("time", ctypes.c_ulong), ("x", ctypes.c_int),
+                        ("y", ctypes.c_int), ("x_root", ctypes.c_int), ("y_root", ctypes.c_int),
+                        ("state", ctypes.c_uint), ("keycode", ctypes.c_uint), ("same_screen", ctypes.c_int)]
         buf = ctypes.create_string_buffer(192)
         while not self._stop_flag:
             while x.XPending(d):
                 x.XNextEvent(d, buf)
-                if int.from_bytes(buf.raw[:4], "little") == 2:     # KeyPress
-                    self.pressed.emit()
+                ev = XKeyEvent.from_buffer(buf)
+                # KeyPress строго с Ctrl+Shift и без Alt/Super: корневое окно получает и обычные нажатия
+                if ev.type == 2 and ev.keycode in codes and (ev.state & 0x4D) == 0x5:
+                    self._fire(codes[ev.keycode])
             time.sleep(0.05)
 
     def stop(self) -> None:
@@ -100,14 +145,21 @@ class GlobalHotkey(QObject):
         from ctypes import wintypes
         user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
         self._tid = kernel32.GetCurrentThreadId()
-        if not user32.RegisterHotKey(None, 1, self.mods | MOD_NOREPEAT, self.vk):
-            log.warning("RegisterHotKey %s не удалось (занята другой программой?)", TEXT)
+        ids: dict[int, str] = {}
+        for i, (name, (vk, _sym)) in enumerate(KEYS.items(), start=1):
+            if user32.RegisterHotKey(None, i, self.mods | MOD_NOREPEAT, vk):
+                ids[i] = name
+            else:
+                self.failed.append(name)
+                log.warning("RegisterHotKey %s не удалось (занята другой программой?)", name)
+        if not ids:
             return
-        self.ok = True
+        self.ok = "overlay" in ids.values()
         msg = wintypes.MSG()
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == WM_HOTKEY:
-                    self.pressed.emit()
+                if msg.message == WM_HOTKEY and msg.wParam in ids:
+                    self._fire(ids[msg.wParam])
         finally:
-            user32.UnregisterHotKey(None, 1)
+            for i in ids:
+                user32.UnregisterHotKey(None, i)

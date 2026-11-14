@@ -68,12 +68,16 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.refresh)
         from .hotkey import GlobalHotkey
         self._hotkey = GlobalHotkey()
-        self._hotkey.pressed.connect(lambda: self.home.overlay_cb.toggle())
+        self._hotkey.triggered.connect(self._hotkey_fired)
         self._hotkey.start()
-        if sys.platform != "win32":      # запасной вариант: сочетание работает хотя бы в окне программы
+        self._oc_banner = None
+        if sys.platform != "win32":      # запасной вариант: сочетания работают хотя бы в окне программы
             from PySide6.QtGui import QKeySequence, QShortcut
-            self._sc = QShortcut(QKeySequence("Ctrl+Shift+0"), self)
-            self._sc.activated.connect(lambda: self.home.overlay_cb.toggle())
+            self._scs = []
+            for seq, name in (("Ctrl+Shift+0", "overlay"), ("Ctrl+Shift+PgUp", "oc_up"), ("Ctrl+Shift+PgDown", "oc_down")):
+                sc = QShortcut(QKeySequence(seq), self)
+                sc.activated.connect(lambda n=name: self._hotkey._fire(n))    # общий фильтр: не сработает дважды
+                self._scs.append(sc)
 
     # ------------------------------------------------------------ построение интерфейса
     def _build_ui(self, index: int = 0):
@@ -284,6 +288,8 @@ class MainWindow(QMainWindow):
             self._update_overlay({}, force_hide=True)     # прячет оверлей, гасит датчики и PresentMon
             self.ctl.energy.flush()
             self._hotkey.stop()
+            if self._oc_banner is not None:
+                self._oc_banner.hide()
         except Exception:  # noqa: BLE001
             pass
         if self.tray:
@@ -331,6 +337,57 @@ class MainWindow(QMainWindow):
             self._offer_admin()
         for ev in self.ctl.engine.pop_unknown():
             self._ask_unknown(ev)
+
+    def _hotkey_fired(self, name: str):
+        if name == "overlay":
+            self.home.overlay_cb.toggle()
+        elif name == "oc_up":
+            self.oc_step(+1)
+        elif name == "oc_down":
+            self.oc_step(-1)
+
+    HOTKEY_MAX_LEVEL = 3                 # Critical требует подтверждения в окне, с клавиатуры не включается
+
+    def _banner(self, text: str, color: str, sub: str = ""):
+        from .ocbanner import OcBanner
+        if self._oc_banner is None:
+            self._oc_banner = OcBanner()
+        self._oc_banner.show_message(text, color, sub)
+
+    def oc_step(self, delta: int):
+        """Ctrl+Shift+PgUp / PgDown: уровень разгона на шаг вверх или вниз, с крупным уведомлением на экране."""
+        from .ocbanner import OFF_COLOR, WARN_COLOR, level_color
+        from .pages import HomePage
+        eng = self.ctl.engine
+        oc = eng.snapshot()["oc"]
+        if not oc["available"]:
+            return self._banner(tr("РАЗГОН НЕДОСТУПЕН"), WARN_COLOR, tr("Видеокарта не поддерживается"))
+        if self.store.settings.mode != "game":
+            return self._banner(tr("РАЗГОН НЕДОСТУПЕН"), WARN_COLOR, tr("Сначала включите режим «Игра»"))
+        if not self.store.settings.oc_ack:           # согласие с рисками даётся один раз в окне, не из игры
+            return self._banner(tr("РАЗГОН НЕДОСТУПЕН"), WARN_COLOR, tr("Первый раз включите разгон крутилкой в окне программы"))
+        cur = int(oc["level"])
+        new = max(0, min(self.HOTKEY_MAX_LEVEL, cur + (1 if delta > 0 else -1)))
+        if new == cur == 0:
+            return self._banner(tr("РАЗГОН ВЫКЛ"), OFF_COLOR)
+        if new != cur:
+            self._admin_asked = True                 # из игры диалогов не показываем
+            eng.set_oc_level(new)
+        oc = eng.snapshot()["oc"]
+        pct = {1: 3, 2: 5, 3: 7, 4: 10}
+        if oc["error"]:
+            sub = {"admin": tr("Нужны права администратора"), "hot": tr("Разгон снят из-за перегрева"),
+                   "stuck": tr("Разгон НЕ снят! Перезагрузите компьютер"),
+                   "locked": tr("Эта видеокарта не даёт менять частоту"),
+                   "unsupported": tr("Эта видеокарта не даёт менять частоту")}.get(oc["error"], tr("Разгон не включился, см. журнал"))
+            return self._banner(tr("РАЗГОН НЕ ВКЛЮЧЁН"), "#f43f5e" if oc["error"] == "stuck" else WARN_COLOR, sub)
+        lvl = int(oc["applied"])
+        if lvl == 0:
+            return self._banner(tr("РАЗГОН ВЫКЛ"), OFF_COLOR)
+        sub = tr("+{mhz} МГц", mhz=oc["offset"])
+        if new == cur and delta > 0:
+            sub += "  ·  " + tr("выше только крутилкой")
+        self._banner(tr("РАЗГОН") + f" {HomePage.OC_NAMES[lvl].upper()} +{pct[lvl]}%", level_color(lvl), sub)
 
     def _oc_requested(self, level: int):
         """Первое включение разгона: один раз показываем риски и просим согласие."""

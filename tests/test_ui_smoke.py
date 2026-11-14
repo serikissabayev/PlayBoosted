@@ -312,3 +312,67 @@ def test_tooltips_setting(ui):
     f.eventFilter(btn, QEvent(QEvent.Type.Enter))
     assert not f._timer.isActive() and f._target is None
     s.tooltips = True
+
+
+def test_oc_hotkeys_step_and_banner(ui):
+    """Ctrl+Shift+PgUp/PgDown: шаг разгона вверх и вниз, баннер в цвете уровня, Critical с клавиатуры не включается."""
+    app, win, ctl, procs, eng = ui
+    from gameboost.ui import ocbanner
+    from gameboost.ui.knob import COLORS
+
+    class OC:
+        available, vendor, name = True, "NVIDIA", "Fake"
+        def __init__(self): self.cur = 0
+        def apply(self, pct): self.cur = int(pct) * 30; return "ok", self.cur
+        def reset(self): self.cur = 0; return True
+        def current_offset(self): return self.cur
+        def temperature(self): return 60
+    eng.oc = OC()
+    s = ctl.store.settings
+    s.oc_ack, s.mode = False, "auto"
+    win.oc_step(+1)                                        # не режим «Игра»: только предупреждение
+    b = win._oc_banner
+    assert b.isVisible() and b._color == ocbanner.WARN_COLOR and eng.oc.cur == 0
+    eng.set_mode("game")
+    win.oc_step(+1)                                        # согласия с рисками ещё не было: из игры не включаем
+    assert eng.oc.cur == 0 and b._color == ocbanner.WARN_COLOR
+    s.oc_ack = True
+    seen = []
+    for want in (1, 2, 3):
+        win._hotkey_fired("oc_up")
+        o = eng.snapshot()["oc"]
+        assert o["applied"] == want and b._color == COLORS[want - 1] and b.isVisible()
+        seen.append(b._text)
+    assert "LOW +3%" in seen[0] and "MEDIUM +5%" in seen[1] and "HIGH +7%" in seen[2]
+    win._hotkey_fired("oc_up")                             # выше High с клавиатуры нельзя
+    assert eng.snapshot()["oc"]["applied"] == 3 and b._color == COLORS[2]
+    for want in (2, 1, 0):
+        win._hotkey_fired("oc_down")
+        assert eng.snapshot()["oc"]["applied"] == want
+    assert b._color == ocbanner.OFF_COLOR and eng.oc.cur == 0
+    win._hotkey_fired("oc_down")
+    assert eng.snapshot()["oc"]["applied"] == 0
+    assert b._hold.isActive() and b._hold.interval() == 3000 and ocbanner.FADE_MS <= 300
+    b._fade()                                              # затухание и скрытие
+    b._anim.setCurrentTime(b._anim.duration())
+    app.processEvents()
+    b._faded()
+    assert not b.isVisible()
+    win.oc_step(+1)                                        # новое нажатие во время/после затухания показывает заново
+    assert b.isVisible() and b.windowOpacity() == 1.0
+    eng.set_oc_level(0)
+    b.hide()
+
+
+def test_hotkey_repeat_guard_and_keys():
+    from gameboost.ui import hotkey
+    assert hotkey.KEYS["oc_up"] == (0x21, 0xFF55) and hotkey.KEYS["oc_down"] == (0x22, 0xFF56)
+    hk = hotkey.GlobalHotkey()
+    got = []
+    hk.triggered.connect(got.append)
+    assert hk._fire("oc_up", now=10.0) is True
+    assert hk._fire("oc_up", now=10.1) is False            # автоповтор при удержании
+    assert hk._fire("oc_up", now=10.3) is False            # удержание продолжается
+    assert hk._fire("oc_down", now=10.3) is True           # другая клавиша не блокируется
+    assert hk._fire("oc_up", now=10.7) is True
+    assert got == ["oc_up", "oc_down", "oc_up"]

@@ -277,6 +277,7 @@ class HomePage(QWidget):
         self.oc_caption.setText(txt)
         tip = tr("Разгон видеокарты: точки сверху Low 3%, Medium 5%, High 7%, Critical 10% от максимальной частоты. "
                  "Работает только в режиме «Игра», сбрасывается при выходе из режима и при закрытии программы")
+        tip += "\n" + tr("С клавиатуры, даже из игры: Ctrl+Shift+PgUp выше, Ctrl+Shift+PgDown ниже (до High)")
         if oc["name"]:
             tip += "\n" + oc["name"]
         self.knob.setToolTip(tip)
