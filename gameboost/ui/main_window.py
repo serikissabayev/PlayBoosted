@@ -219,6 +219,13 @@ class MainWindow(QMainWindow):
 
     def _theme_text(self, name: str):
         self.theme_btn.setText(tr("Светлая тема") if name == "dark" else tr("Тёмная тема"))   # на что переключим
+        combo = getattr(getattr(self, "settings", None), "theme", None)
+        if combo is not None:                     # список в Настройках всегда показывает текущую тему
+            i = combo.findData(name)
+            if i >= 0 and combo.currentIndex() != i:
+                combo.blockSignals(True)
+                combo.setCurrentIndex(i)
+                combo.blockSignals(False)
 
     def _toggle_theme(self):
         self.apply_theme("dark" if self.store.settings.theme == "light" else "light")

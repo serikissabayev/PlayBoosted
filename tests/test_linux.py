@@ -449,3 +449,53 @@ def test_helper_reset_does_not_trust_zero_reading(monkeypatch, tmp_path):
     oc.apply(5)
     assert drv_root.cur == 150
     assert oc.reset() is True and drv_root.cur == 0       # после своего разгона сбрасываем всегда, чтение не спрашиваем
+
+
+# ------------------------------------------------------------------ окружение для системных команд и автоперезапуск
+def test_restore_child_env_for_frozen_linux():
+    """Собранная программа не должна отдавать свои библиотеки systemctl, powerprofilesctl и другим командам."""
+    import main
+    env = {"LD_LIBRARY_PATH": "/opt/playboosted/lib", "LD_LIBRARY_PATH_ORIG": "/usr/local/lib", "PATH": "/usr/bin"}
+    main.restore_child_env(env, frozen=True, platform="linux")
+    assert env == {"LD_LIBRARY_PATH": "/usr/local/lib", "PATH": "/usr/bin"}
+    env = {"LD_LIBRARY_PATH": "/opt/playboosted/lib"}
+    main.restore_child_env(env, frozen=True, platform="linux")
+    assert env == {}                                    # до запуска переменной не было: убираем совсем
+    env = {"LD_LIBRARY_PATH": "/x"}
+    main.restore_child_env(env, frozen=False, platform="linux")
+    main.restore_child_env(env, frozen=True, platform="win32")
+    assert env == {"LD_LIBRARY_PATH": "/x"}             # из исходников и на Windows не трогаем
+
+
+def test_watchdog_systemd_units(monkeypatch, tmp_path):
+    from gameboost import autostart
+    monkeypatch.setattr(autostart.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(autostart, "_exec_line", lambda: "/usr/bin/playboosted --minimized")
+    calls = []
+
+    class R:
+        returncode, stderr, stdout = 0, "", ""
+    monkeypatch.setattr(autostart.subprocess, "run", lambda a, **k: calls.append(a) or R())
+    assert autostart.set_watchdog(True) is True
+    svc = (tmp_path / "systemd" / "user" / "playboosted-watchdog.service").read_text()
+    assert "Type=exec" in svc and "ExecStart=/usr/bin/playboosted --minimized" in svc
+    assert calls[0][:3] == ["systemctl", "--user", "import-environment"] and "DISPLAY" in calls[0]
+    assert ["systemctl", "--user", "enable", "--now", "playboosted-watchdog.timer"] in calls
+    fails = []
+
+    class Bad:
+        returncode, stderr, stdout = 1, "Failed to connect to bus", ""
+    monkeypatch.setattr(autostart.subprocess, "run", lambda a, **k: fails.append(a) or (Bad() if "enable" in a else R()))
+    assert autostart.set_watchdog(True) is False
+    assert autostart.set_watchdog(False) is True
+    assert not (tmp_path / "systemd" / "user" / "playboosted-watchdog.service").exists()
+
+
+def test_launch_command_uses_deb_launcher(monkeypatch):
+    from gameboost import autostart
+    monkeypatch.setattr(autostart.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(autostart.sys, "platform", "linux")
+    monkeypatch.setattr(autostart.os.path, "exists", lambda p: p == autostart.LINUX_LAUNCHER)
+    assert autostart.launch_command() == ["/usr/bin/playboosted", "--minimized"]

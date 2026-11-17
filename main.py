@@ -13,6 +13,26 @@ from logging.handlers import RotatingFileHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+
+def restore_child_env(env=None, frozen=None, platform=None) -> None:
+    """Собранная программа (PyInstaller) подставляет свои библиотеки в LD_LIBRARY_PATH. Сама программа их уже
+    загрузила, а вот системные команды, которые она запускает (systemctl, powerprofilesctl, nvidia-smi, xhost),
+    с чужими библиотеками ломаются. Возвращаем окружение как было до запуска: на текущий процесс это не влияет."""
+    env = os.environ if env is None else env
+    frozen = getattr(sys, "frozen", False) if frozen is None else frozen
+    platform = sys.platform if platform is None else platform
+    if not frozen or not platform.startswith("linux"):
+        return
+    for var in ("LD_LIBRARY_PATH", "LD_PRELOAD"):
+        orig = env.pop(var + "_ORIG", None)
+        if orig is not None:
+            env[var] = orig
+        else:
+            env.pop(var, None)
+
+
+restore_child_env()
+
 from gameboost.config import Store, data_dir  # noqa: E402
 from gameboost.engine import Engine  # noqa: E402
 from gameboost.gpu import create_monitor  # noqa: E402

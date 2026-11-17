@@ -15,9 +15,14 @@ LEGACY_VALUE = "GameBoost"
 LEGACY_TASK = "GameBoostWatchdog"
 
 
+LINUX_LAUNCHER = "/usr/bin/playboosted"        # из пакета .deb: правильно выставляет окружение Qt
+
+
 def launch_command() -> list[str]:
     """Команда запуска без консольного окна."""
     if getattr(sys, "frozen", False):
+        if sys.platform.startswith("linux") and os.path.exists(LINUX_LAUNCHER):
+            return [LINUX_LAUNCHER, "--minimized"]
         return [sys.executable, "--minimized"]
     py = sys.executable
     pyw = os.path.join(os.path.dirname(py), "pythonw.exe")
@@ -69,6 +74,13 @@ def _set_linux_autostart(enabled: bool) -> bool:
         return False
 
 
+def watchdog_service(exec_line: str) -> str:
+    """Служба запускает программу; если она уже работает, вторая копия сразу выходит и служба завершается.
+    Если программу запустил таймер, она живёт под этой службой, а следующий запуск таймера её не трогает."""
+    return ("[Unit]\nDescription=PlayBoosted watchdog\nAfter=graphical-session.target\n\n"
+            f"[Service]\nType=exec\nExecStart={exec_line}\n")
+
+
 def _set_linux_watchdog(enabled: bool) -> bool:
     """systemd --user: таймер раз в 5 минут запускает программу; второй экземпляр сам завершится."""
     d = _systemd_dir()
@@ -77,15 +89,21 @@ def _set_linux_watchdog(enabled: bool) -> bool:
         if enabled:
             os.makedirs(d, exist_ok=True)
             with open(svc, "w", encoding="utf-8") as f:
-                f.write(f"[Unit]\nDescription=PlayBoosted watchdog\n\n[Service]\nType=oneshot\nExecStart={_exec_line()}\n")
+                f.write(watchdog_service(_exec_line()))
             with open(tmr, "w", encoding="utf-8") as f:
                 f.write("[Unit]\nDescription=PlayBoosted watchdog timer\n\n[Timer]\nOnBootSec=2min\n"
                         "OnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n")
-            for cmd in (["daemon-reload"], ["enable", "--now", "playboosted-watchdog.timer"]):
+            # окно должно знать, на какой экран рисовать: передаём сеансу systemd переменные экрана
+            disp = [v for v in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR") if os.environ.get(v)]
+            steps = [["daemon-reload"], ["enable", "--now", "playboosted-watchdog.timer"]]
+            if disp:
+                steps.insert(0, ["import-environment"] + disp)
+            for cmd in steps:
                 r = subprocess.run(["systemctl", "--user"] + cmd, capture_output=True, text=True, timeout=20)
                 if r.returncode != 0:
-                    log.warning("systemctl %s: %s", cmd, r.stderr)
-                    return False
+                    log.warning("systemctl %s: %s", cmd, (r.stderr or r.stdout).strip())
+                    if cmd[0] != "import-environment":
+                        return False
             return True
         subprocess.run(["systemctl", "--user", "disable", "--now", "playboosted-watchdog.timer"],
                        capture_output=True, text=True, timeout=20)

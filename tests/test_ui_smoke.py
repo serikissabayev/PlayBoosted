@@ -371,3 +371,19 @@ def test_hotkey_repeat_guard_and_keys():
     assert hk._fire("oc_down", now=10.3) is True           # другая клавиша не блокируется
     assert hk._fire("oc_up", now=10.7) is True
     assert got == ["oc_up", "oc_down", "oc_up"]
+
+
+def test_theme_combo_follows_top_button(ui):
+    """Кнопка темы вверху и список в Настройках всегда показывают одно и то же; выбор в списке всегда срабатывает."""
+    app, win, ctl, procs, eng = ui
+    combo = win.settings.theme
+    start = ctl.store.settings.theme
+    win.theme_btn.click()
+    other = ctl.store.settings.theme
+    assert other != start and combo.currentData() == other
+    combo.setCurrentIndex(combo.findData(start))        # пользователь выбирает в списке прежнюю тему
+    assert ctl.store.settings.theme == start
+    win.theme_btn.click()
+    assert combo.currentData() == ctl.store.settings.theme == other
+    win.apply_theme(start)
+    assert combo.currentData() == start
