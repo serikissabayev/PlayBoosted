@@ -18,7 +18,46 @@ def is_admin() -> bool:
 # ---------------------------------------------------------------- Windows: права один раз
 # После первого согласия в UAC программа (уже с правами) создаёт задачу планировщика «запускать с наивысшими
 # правами». Дальше обычный запуск (ярлык, автозагрузка) тихо перезапускает себя через эту задачу, без окна UAC.
-ADMIN_TASK = "PlayBoostedAdmin"
+LEGACY_ADMIN_TASK = "PlayBoostedAdmin"          # старое общее имя: запускало программу в сессии другого пользователя
+
+
+def admin_task_name() -> str:
+    from ..session import user_tag
+    return f"PlayBoostedAdmin-{user_tag()}"
+
+
+ADMIN_TASK = admin_task_name()
+
+
+def current_user_ids() -> set[str]:
+    """Как текущий пользователь может быть записан в задаче: SID, «КОМПЬЮТЕР\имя» или просто имя (в нижнем регистре)."""
+    ids: set[str] = set()
+    try:
+        import getpass
+        name = getpass.getuser()
+        ids.add(name.lower())
+        dom = os.environ.get("USERDOMAIN") or os.environ.get("COMPUTERNAME")
+        if dom:
+            ids.add(f"{dom}\\{name}".lower())
+    except Exception:  # noqa: BLE001
+        pass
+    if sys.platform == "win32":
+        try:
+            import win32api
+            import win32con
+            import win32security
+            tok = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+            sid = win32security.GetTokenInformation(tok, win32security.TokenUser)[0]
+            ids.add(win32security.ConvertSidToStringSid(sid).lower())
+        except Exception:  # noqa: BLE001
+            pass
+    return ids
+
+
+def task_xml_user(xml: str) -> str:
+    import re
+    m = re.search(r"<UserId>(.*?)</UserId>", xml, re.S)
+    return m.group(1).strip().lower() if m else ""
 _NOWIN = 0x08000000
 
 
@@ -54,7 +93,9 @@ def admin_task_ok() -> bool:
     cmd, args = task_xml_command(r.stdout)
     exe, extra = _exe_and_args()
     same = os.path.normcase(os.path.abspath(cmd)) == os.path.normcase(os.path.abspath(exe))
-    return same and all(a in args for a in extra)
+    owner = task_xml_user(r.stdout)
+    mine = not owner or owner in current_user_ids()      # задача должна запускать программу от МОЕГО имени
+    return same and mine and all(a in args for a in extra)
 
 
 def ensure_admin_task() -> bool:
@@ -64,9 +105,15 @@ def ensure_admin_task() -> bool:
     import subprocess
     exe, extra = _exe_and_args()
     tr_line = subprocess.list2cmdline([exe] + extra + ["--elevated"])
+    try:                                        # старая общая задача мешала второму пользователю: убираем
+        subprocess.run(["schtasks", "/Delete", "/TN", LEGACY_ADMIN_TASK, "/F"], capture_output=True, text=True,
+                       creationflags=_NOWIN, timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
     try:
         r = subprocess.run(["schtasks", "/Create", "/TN", ADMIN_TASK, "/TR", tr_line, "/SC", "ONCE", "/ST", "00:00",
-                            "/RL", "HIGHEST", "/F"], capture_output=True, text=True, creationflags=_NOWIN, timeout=15)
+                            "/RL", "HIGHEST", "/IT", "/F"], capture_output=True, text=True, creationflags=_NOWIN,
+                           timeout=15)
         return r.returncode == 0
     except Exception:  # noqa: BLE001
         return False
@@ -105,11 +152,12 @@ def delete_admin_task() -> None:
     if sys.platform != "win32":
         return
     import subprocess
-    try:
-        subprocess.run(["schtasks", "/Delete", "/TN", ADMIN_TASK, "/F"], capture_output=True, text=True,
-                       creationflags=_NOWIN, timeout=10)
-    except Exception:  # noqa: BLE001
-        pass
+    for name in (ADMIN_TASK, LEGACY_ADMIN_TASK):
+        try:
+            subprocess.run(["schtasks", "/Delete", "/TN", name, "/F"], capture_output=True, text=True,
+                           creationflags=_NOWIN, timeout=10)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def relaunch_as_admin() -> bool:

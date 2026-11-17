@@ -17,6 +17,7 @@ from pathlib import Path
 from .config import Store, atomic_write_json, data_dir, read_json, win_basename
 from .gpu import GpuMonitor
 from . import fan as fanmod
+from .session import SessionWatch
 from . import gpuoc
 from .i18n import tr, retr
 from .power import session_ending
@@ -46,7 +47,7 @@ class Tracked:
 
 class Engine:
     def __init__(self, store: Store, power: PowerBackend, gpu: GpuMonitor, lister=None,
-                 clock=None, state_file: Path | None = None, oc=None, fan=None, temps=None):
+                 clock=None, state_file: Path | None = None, oc=None, fan=None, temps=None, session=None):
         self.store = store
         self.power = power
         self.gpu = gpu
@@ -88,6 +89,10 @@ class Engine:
         self._fan_fail_at: float | None = None
         self._fan_check_at = 0.0
         self._temps = temps                       # функция -> (GPU °C | None, CPU °C | None); для тестов
+        # несколько учётных записей: управлять железом может только копия в активной незаблокированной сессии
+        self.session = session if session is not None else SessionWatch()
+        self.paused = False
+        self._resume_at: float | None = None
 
     # ------------------------------------------------------------ журнал
     def _log(self, text: str) -> None:
@@ -169,9 +174,54 @@ class Engine:
         return bool(p.exe) and os.path.normcase(p.exe).startswith(os.path.normcase(root) + os.sep)
 
     # ------------------------------------------------------------ главный шаг
+    RESUME_GRACE_SEC = 3.0                        # после возврата в сессию даём другой копии вернуть свои настройки
+
+    def _session_gate(self, now: float) -> bool:
+        """False — сейчас ничего не трогаем: сессия заблокирована/фоновая или только что вернулись в неё."""
+        try:
+            active = self.session.active()
+        except Exception:  # noqa: BLE001
+            active = True
+        if not active:
+            if not self.paused:
+                self._pause(getattr(self.session, "reason", ""))
+            return False
+        if self.paused:
+            self.paused = False
+            self._resume_at = now + self.RESUME_GRACE_SEC
+            self._log(tr("Сессия снова активна: PlayBoosted продолжает работу"))
+        if self._resume_at is not None:
+            if now < self._resume_at:
+                return False
+            self._resume_at = None
+            self.applied = None                   # заново ставим свои настройки поверх чужих
+            self.fan_applied = None if self.fan.available else self.fan_applied
+            self._fail_at = self._oc_fail_at = self._fan_fail_at = None
+        return True
+
+    def _pause(self, reason: str) -> None:
+        """Наша сессия заблокирована или неактивна: возвращаем компьютеру обычные настройки и замираем."""
+        self.paused = True
+        self._resume_at = None
+        if self.oc_applied or self.oc_stuck:
+            self._oc_off(log_it=False)
+        if self.fan.available and self.fan_applied != fanmod.AUTO:
+            if self.fan.apply(fanmod.AUTO) == fanmod.OK:
+                self.fan_applied = fanmod.AUTO
+                self.store.settings.fan_dirty = False
+                self.store.save()
+        if self.applied is not None and self.applied != "default" and not session_ending():
+            self._apply("default")
+        self.applied = None
+        self._log(tr("Сессия заблокирована или неактивна: PlayBoosted на паузе, обычные настройки компьютера возвращены")
+                  if reason == "locked" else
+                  tr("Сейчас работает другой пользователь: PlayBoosted на паузе, обычные настройки компьютера возвращены"))
+
     def tick(self) -> None:
         with self.lock:
             now = self.clock()
+            if not self._session_gate(now):
+                return
             procs = {p.pid: p for p in self._safe_list()}
             s = self.store.settings
             changed = False
@@ -267,7 +317,7 @@ class Engine:
         return "quiet"
 
     def _update_power(self, now: float) -> None:
-        if session_ending():
+        if session_ending() or self.paused or self._resume_at is not None:
             return                      # идёт выход/перезагрузка: powercfg запускать нельзя
         want = self.desired_mode(now)
         need = want != self.applied
@@ -381,6 +431,8 @@ class Engine:
             return None
 
     def _sync_oc(self, now: float) -> None:
+        if self.paused or self._resume_at is not None:
+            return
         if self.oc_applied:                          # предохранитель: перегрев снимает разгон до ручного включения
             try:
                 t = self.oc.temperature() if hasattr(self.oc, "temperature") else None
@@ -463,7 +515,7 @@ class Engine:
         return None
 
     def _sync_fan(self, now: float) -> None:
-        if not self.fan.available:
+        if not self.fan.available or self.paused or self._resume_at is not None:
             return
         want = self.fan_level
         if want in (fanmod.LOW, fanmod.MEDIUM):
@@ -527,6 +579,7 @@ class Engine:
             return {
                 "setting": s.mode,
                 "effective": mode,
+                "paused": self.paused,
                 "profile": self.profile_for(mode).describe(),
                 "tracked": [asdict(t) for t in self.tracked.values()],
                 "gpu_status": self.gpu.status,

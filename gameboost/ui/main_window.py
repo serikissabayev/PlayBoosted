@@ -345,7 +345,7 @@ class MainWindow(QMainWindow):
             self.tray.setToolTip(tr("PlayBoosted: режим «{mode}»", mode=word.lower()) + "\n" + names)
             for k, a in self._mode_actions.items():
                 a.setChecked(k == snap["setting"])
-        self._update_overlay(snap)
+        self._update_overlay(snap, force_hide=bool(snap.get("paused")))   # пауза: оверлей и PresentMon выключены
         need_admin = snap["oc"]["error"] == "admin" or (snap.get("fan") or {}).get("error") == "admin"
         if need_admin and not getattr(self, "_admin_asked", False):
             self._admin_asked = True

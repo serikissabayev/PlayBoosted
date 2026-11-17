@@ -38,7 +38,11 @@ from gameboost.engine import Engine  # noqa: E402
 from gameboost.gpu import create_monitor  # noqa: E402
 from gameboost.power import create_backend  # noqa: E402
 
-SOCKET_NAME = "PlayBoosted-single-instance"
+from gameboost.session import own_session_id, user_tag  # noqa: E402
+
+# Канал «программа уже запущена» свой у каждого пользователя: на Windows именованные каналы общие для всех сессий,
+# на Linux сокет лежит в общей /tmp. С общим именем копии двух учётных записей мешали друг другу.
+SOCKET_NAME = f"PlayBoosted-{user_tag()}"
 
 
 APP_ID = "PlayBoosted"
@@ -93,6 +97,10 @@ def selftest(args) -> int:
     from gameboost.gpuoc import create_oc
     oc = create_oc()
     print("Разгон GPU:", type(oc).__name__, "|", oc.diagnostics() if hasattr(oc, "diagnostics") else (oc.vendor or "нет карты"))
+    from gameboost import session as sessmod
+    sw = sessmod.SessionWatch()
+    print("Сессия:", sessmod.own_session_id(), "| пользователь:", sessmod.user_tag(),
+          "| активна:", sw.active(), sw.reason or "", "| состояние:", sw._query())
     from gameboost import fan as fanmod
     fc = fanmod.create()
     print("Кулер:", (fc.backend.kind + " " + fc.name) if fc.available else ("недоступен " + fc.hint).strip(),
@@ -185,6 +193,11 @@ def _main() -> int:
         app.commitDataRequest.connect(lambda *_: mark_session_ending())   # sign out / shutdown / restart
     except Exception:  # noqa: BLE001
         pass
+
+    if sys.platform == "win32" and own_session_id() == 0 and not os.environ.get("PLAYBOOSTED_ALLOW_SESSION0"):
+        # служебная сессия 0: экрана и пользователя нет (запуск от службы или задачи «без входа»). Тут делать нечего
+        logging.getLogger("gameboost").warning("Запуск в сессии 0 (без рабочего стола): выхожу")
+        return 0
 
     # один экземпляр: второй запуск лишь показывает окно первого
     lock = QLockFile(str(data_dir() / "gameboost.lock"))

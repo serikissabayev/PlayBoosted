@@ -10,7 +10,15 @@ log = logging.getLogger("gameboost.autostart")
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE = "PlayBoosted"
-TASK = "PlayBoostedWatchdog"
+OLD_SHARED_TASK = "PlayBoostedWatchdog"         # прежнее общее имя: учётные записи перезаписывали задачу друг у друга
+
+
+def _task_name() -> str:
+    from .session import user_tag
+    return f"PlayBoostedWatchdog-{user_tag()}"
+
+
+TASK = _task_name()
 LEGACY_VALUE = "GameBoost"
 LEGACY_TASK = "GameBoostWatchdog"
 
@@ -168,10 +176,12 @@ def set_watchdog(enabled: bool) -> bool:
         return False
     flags = 0x08000000
     try:
-        subprocess.run(["schtasks", "/Delete", "/TN", LEGACY_TASK, "/F"], capture_output=True, text=True, creationflags=flags)
+        for old in (LEGACY_TASK, OLD_SHARED_TASK):
+            subprocess.run(["schtasks", "/Delete", "/TN", old, "/F"], capture_output=True, text=True, creationflags=flags)
         if enabled:
+            # /IT: только в сеансе этого пользователя, когда он вошёл (никогда в служебной сессии 0)
             r = subprocess.run(["schtasks", "/Create", "/TN", TASK, "/TR", _cmdline(), "/SC", "MINUTE",
-                                "/MO", "5", "/F"], capture_output=True, text=True, creationflags=flags)
+                                "/MO", "5", "/IT", "/F"], capture_output=True, text=True, creationflags=flags)
         else:
             r = subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], capture_output=True,
                                text=True, creationflags=flags)

@@ -12,6 +12,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      PLAYBOOSTED_ALLOW_SESSION0: "1"     # сборщик GitHub работает в служебной сессии 0
     steps:
       - uses: actions/checkout@v4
 

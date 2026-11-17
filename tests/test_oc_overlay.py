@@ -257,5 +257,6 @@ def test_windows_admin_task_matches_this_copy(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "run", lambda a, **k: made.append(a) or R(0 if a[1] == "/Create" else 1))
     assert elevate.ensure_admin_task() is True
     create = made[-1]
-    assert create[:4] == ["schtasks", "/Create", "/TN", "PlayBoostedAdmin"] and "HIGHEST" in create
+    assert create[:3] == ["schtasks", "/Create", "/TN"] and create[3].startswith("PlayBoostedAdmin-")
+    assert "HIGHEST" in create and "/IT" in create
     assert create[create.index("/TR") + 1].endswith("--elevated")
