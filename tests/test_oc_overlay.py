@@ -76,9 +76,13 @@ def test_oc_only_in_game_mode_and_reset(tmp_path):
     assert eng.snapshot()["oc"]["applied"] == 0 and oc.calls == []
     eng.set_mode("game")
     assert eng.snapshot()["oc"]["applied"] == 2 and oc.calls[-1] == 5
-    eng.set_mode("quiet")                               # вышли из «Игра» -> снят
-    assert eng.snapshot()["oc"]["applied"] == 0 and oc.calls[-1] == "reset"
-    eng.set_mode("game")
+    eng.set_mode("quiet")                               # вышли из «Игра» -> снят, ручка на OFF
+    o = eng.snapshot()["oc"]
+    assert o["applied"] == 0 and o["level"] == 0 and oc.calls[-1] == "reset"
+    assert eng.store.settings.oc_level == 0
+    eng.set_mode("game")                                # обратно в «Игра»: разгон сам не возвращается
+    assert eng.snapshot()["oc"]["applied"] == 0
+    eng.set_oc_level(2)
     assert eng.snapshot()["oc"]["applied"] == 2
     eng.shutdown()                                      # закрытие программы снимает всегда
     assert oc.calls[-1] == "reset" and oc.offset == 0
@@ -119,22 +123,32 @@ def test_overlay_bar_metrics():
     assert bar_metrics(800, 600)[0] == 11
 
 
-def test_knob_locked_blinks_game(tmp_path):
+def test_knob_turn_switches_to_game_without_dialogs(tmp_path, monkeypatch):
+    """Ручка разгона активна в любом режиме; поворот сам включает «Игра». Диалог только для Critical."""
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
-    from gameboost.ui.pages import HomePage
-
-    class Ctl:
-        pass
+    from gameboost.ui import pick_dialog as dlg
     import tests.ui_demo as demo
     app_, win, ctl, procs, eng = demo.build(str(tmp_path))
+    eng.oc = FakeOC()
+    asked = []
+    monkeypatch.setattr(dlg, "confirm", lambda *a, **k: asked.append(a[1]) or False)
     win.refresh()
     h = win.home
-    assert not h.knob.is_active()                     # режим авто: ручка неактивна
-    seen = []
-    h.blink = lambda b, **k: seen.append(b)
-    h.knob.locked_clicked.emit()
-    assert seen == [h.seg_buttons["game"]] and app is not None
+    eng.set_mode("auto")
+    win.refresh()
+    assert h.knob.is_active()                          # режим «Авто», а ручка всё равно доступна
+    h.knob.level_requested.emit(2)
+    assert asked == [] and eng.store.settings.mode == "game" and eng.snapshot()["oc"]["applied"] == 2
+    h.knob.level_requested.emit(4)                     # Critical: спрашиваем, отказ -> остаётся Medium
+    assert len(asked) == 1 and eng.snapshot()["oc"]["applied"] == 2
+    monkeypatch.setattr(dlg, "confirm", lambda *a, **k: True)
+    h.knob.level_requested.emit(4)
+    assert eng.snapshot()["oc"]["applied"] == 4
+    h.knob.level_requested.emit(0)
+    assert eng.snapshot()["oc"]["applied"] == 0 and eng.store.settings.mode == "game"
+    eng.shutdown()
+    assert app is not None
 
 
 def test_energy_meter_accumulates_and_resets(tmp_path):
@@ -203,6 +217,45 @@ def test_cleanup_runs_every_step():
         def set_watchdog(self, on):
             raise RuntimeError("нет планировщика")          # сбой одного шага не мешает остальным
     oc, power, auto = FakeOC(), DryRunPower(), Auto()
-    done = cleanup.run(power=power, oc=oc, autostart=auto)
+    class Fan:
+        available, calls = True, []
+
+        def apply(self, level):
+            self.calls.append(level)
+            return "ok"
+    fan = Fan()
+    done = cleanup.run(power=power, oc=oc, autostart=auto, fan=fan)
     assert auto.calls == [("auto", False)] and "watchdog" not in done
+    assert fan.calls == [0] and "fan" in done
     assert oc.calls == ["reset"] and power.history[-1].name == "default" and power.history[-1].cpu_ac == 100
+
+
+def test_windows_admin_task_matches_this_copy(monkeypatch, tmp_path):
+    """Windows: тихий перезапуск с правами только через задачу, которая запускает именно эту копию программы."""
+    from gameboost.ui import elevate
+    xml = ('<Task><Actions Context="Author"><Exec><Command>"C:\\Program Files\\PlayBoosted\\PlayBoosted.exe"</Command>'
+           '<Arguments>--elevated</Arguments></Exec></Actions></Task>')
+    assert elevate.task_xml_command(xml) == ("C:\\Program Files\\PlayBoosted\\PlayBoosted.exe", "--elevated")
+
+    class R:
+        def __init__(self, rc, out=""):
+            self.returncode, self.stdout = rc, out
+    calls = []
+    monkeypatch.setattr(elevate.sys, "platform", "win32")
+    monkeypatch.setattr(elevate, "_exe_and_args", lambda: (str(tmp_path / "PlayBoosted.exe"), []))
+    import subprocess
+    mine = f"<Command>{tmp_path / 'PlayBoosted.exe'}</Command><Arguments>--elevated</Arguments>"
+    monkeypatch.setattr(subprocess, "run", lambda a, **k: calls.append(a) or R(0, mine))
+    assert elevate.admin_task_ok() is True
+    other = "<Command>D:\\old\\PlayBoosted.exe</Command><Arguments>--elevated</Arguments>"
+    monkeypatch.setattr(subprocess, "run", lambda a, **k: R(0, other))
+    assert elevate.admin_task_ok() is False                 # задача от старой копии: не пользуемся
+    monkeypatch.setattr(subprocess, "run", lambda a, **k: R(1))
+    assert elevate.admin_task_ok() is False
+    monkeypatch.setattr(elevate, "is_admin", lambda: True)
+    made = []
+    monkeypatch.setattr(subprocess, "run", lambda a, **k: made.append(a) or R(0 if a[1] == "/Create" else 1))
+    assert elevate.ensure_admin_task() is True
+    create = made[-1]
+    assert create[:4] == ["schtasks", "/Create", "/TN", "PlayBoostedAdmin"] and "HIGHEST" in create
+    assert create[create.index("/TR") + 1].endswith("--elevated")

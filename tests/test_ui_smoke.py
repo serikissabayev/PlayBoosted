@@ -329,17 +329,12 @@ def test_oc_hotkeys_step_and_banner(ui):
         def temperature(self): return 60
     eng.oc = OC()
     s = ctl.store.settings
-    s.oc_ack, s.mode = False, "auto"
-    win.oc_step(+1)                                        # не режим «Игра»: только предупреждение
-    b = win._oc_banner
-    assert b.isVisible() and b._color == ocbanner.WARN_COLOR and eng.oc.cur == 0
-    eng.set_mode("game")
-    win.oc_step(+1)                                        # согласия с рисками ещё не было: из игры не включаем
-    assert eng.oc.cur == 0 and b._color == ocbanner.WARN_COLOR
-    s.oc_ack = True
+    eng.set_mode("auto")
     seen = []
-    for want in (1, 2, 3):
+    for want in (1, 2, 3):                                 # из «Авто» хоткей сам включает «Игра», без вопросов
         win._hotkey_fired("oc_up")
+        b = win._oc_banner
+        assert s.mode == "game"
         o = eng.snapshot()["oc"]
         assert o["applied"] == want and b._color == COLORS[want - 1] and b.isVisible()
         seen.append(b._text)

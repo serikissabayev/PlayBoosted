@@ -1,8 +1,8 @@
-"""Linux: маленький помощник с правами root для двух действий — разгон GPU и лимит частоты процессора.
+"""Linux: маленький помощник с правами root для трёх действий — разгон GPU, кулер и лимит частоты процессора.
 
 Сама программа работает от обычного пользователя. Пакет .deb ставит правило polkit, которое разрешает
 активному пользователю запускать ТОЛЬКО этот помощник без пароля. Помощник принимает строго ограниченные
-аргументы (процент разгона из фиксированного списка, лимит процессора 5..100), поэтому сделать через него
+аргументы (процент разгона из фиксированного списка, уровень кулера 0..3, лимит процессора 5..100), поэтому сделать через него
 что-то ещё нельзя. Пароль администратора больше не нужен, и окно программы не перезапускается от root.
 """
 from __future__ import annotations
@@ -52,6 +52,14 @@ def oc(percent: int) -> tuple[str, int]:
     return "failed", 0
 
 
+def fan(level: int) -> str:
+    """Кулер через помощника: "ok" | "admin" | "unsupported" | "failed"."""
+    rc, out = call("fan", str(int(level)))
+    if rc in (126, 127):
+        return "admin"
+    return out if rc == 0 and out in ("ok", "unsupported", "failed") else "failed"
+
+
 def cpu_max(pct: int) -> bool:
     rc, out = call("cpu-max", str(int(pct)))
     return rc == 0 and out.startswith("ok")
@@ -83,6 +91,17 @@ def main(argv: list[str]) -> int:
             return 0
         code, off = dev.apply(val)
         print(f"{code} {off}")
+        return 0
+    if cmd == "fan":
+        if not 0 <= val <= 3:
+            return 2
+        from . import fan as fanmod
+        backend, _hint = fanmod.detect()
+        if backend is None:
+            print("unsupported")
+            return 0
+        code = backend.apply(val)
+        print(code if code in ("ok", "unsupported") else "failed")
         return 0
     if cmd == "cpu-max":
         if not 5 <= val <= 100:

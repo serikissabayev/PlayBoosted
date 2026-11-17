@@ -178,6 +178,8 @@ class MainWindow(QMainWindow):
 
         self.home.mode_chosen.connect(ctl.engine.set_mode)
         self.home.oc_changed.connect(self._oc_requested)
+        self.home.fan_changed.connect(self._fan_requested)
+        self.home.notice.connect(self.toast)
         self.home.overlay_cb.blockSignals(True)
         self.home.overlay_cb.setChecked(self.store.settings.overlay)
         self.home.overlay_cb.blockSignals(False)
@@ -192,6 +194,7 @@ class MainWindow(QMainWindow):
         self._last_tray = None
         self._theme_text(self.store.settings.theme)
         self.home.knob.set_dark(self.store.settings.theme == "dark")
+        self.home.fan_knob.set_dark(self.store.settings.theme == "dark")
 
     def _apply_language(self, code: str):
         self.store.settings.language = code
@@ -221,6 +224,7 @@ class MainWindow(QMainWindow):
         self.store.settings.theme = name
         self.store.save()
         self.home.knob.set_dark(name == "dark")
+        self.home.fan_knob.set_dark(name == "dark")
         kind = self.store.settings.backdrop
         aurora = kind == "aurora"
         glass = backdrop.glass_active(kind)
@@ -332,7 +336,8 @@ class MainWindow(QMainWindow):
             for k, a in self._mode_actions.items():
                 a.setChecked(k == snap["setting"])
         self._update_overlay(snap)
-        if snap["oc"]["error"] == "admin" and not getattr(self, "_admin_asked", False):
+        need_admin = snap["oc"]["error"] == "admin" or (snap.get("fan") or {}).get("error") == "admin"
+        if need_admin and not getattr(self, "_admin_asked", False):
             self._admin_asked = True
             self._offer_admin()
         for ev in self.ctl.engine.pop_unknown():
@@ -362,16 +367,13 @@ class MainWindow(QMainWindow):
         oc = eng.snapshot()["oc"]
         if not oc["available"]:
             return self._banner(tr("РАЗГОН НЕДОСТУПЕН"), WARN_COLOR, tr("Видеокарта не поддерживается"))
-        if self.store.settings.mode != "game":
-            return self._banner(tr("РАЗГОН НЕДОСТУПЕН"), WARN_COLOR, tr("Сначала включите режим «Игра»"))
-        if not self.store.settings.oc_ack:           # согласие с рисками даётся один раз в окне, не из игры
-            return self._banner(tr("РАЗГОН НЕДОСТУПЕН"), WARN_COLOR, tr("Первый раз включите разгон крутилкой в окне программы"))
         cur = int(oc["level"])
         new = max(0, min(self.HOTKEY_MAX_LEVEL, cur + (1 if delta > 0 else -1)))
         if new == cur == 0:
             return self._banner(tr("РАЗГОН ВЫКЛ"), OFF_COLOR)
+        if new > 0 and self.store.settings.mode != "game":
+            eng.set_mode("game")                     # разгон сам включает режим «Игра»
         if new != cur:
-            self._admin_asked = True                 # из игры диалогов не показываем
             eng.set_oc_level(new)
         oc = eng.snapshot()["oc"]
         pct = {1: 3, 2: 5, 3: 7, 4: 10}
@@ -390,20 +392,12 @@ class MainWindow(QMainWindow):
         self._banner(tr("РАЗГОН") + f" {HomePage.OC_NAMES[lvl].upper()} +{pct[lvl]}%", level_color(lvl), sub)
 
     def _oc_requested(self, level: int):
-        """Первое включение разгона: один раз показываем риски и просим согласие."""
-        s = self.store.settings
-        if level > 0 and not s.oc_ack:
-            if not dlg.confirm(self, tr("Разгон GPU"),
-                               tr("Разгон повышает частоту видеокарты выше заводской. Возможны вылеты игр, зависания и "
-                                  "перегрев, а гарантия производителя может не покрывать последствия. Разгон снимается "
-                                  "при закрытии программы, при выходе из режима «Игра» и при нагреве до {lim}°C. "
-                                  "Вы включаете его на свой риск. Продолжить?", lim=87),
-                               tr("Понимаю, включить"), tr("Отмена")):
-                return
-            s.oc_ack = True
-            self.store.save()
-        self._admin_asked = False                 # новая попытка: если прав опять не хватит, спросим ещё раз
+        self._admin_asked = False                 # новая попытка: если прав не хватит, запросим их ещё раз
         self.ctl.engine.set_oc_level(level)
+
+    def _fan_requested(self, level: int):
+        self._admin_asked = False
+        self.ctl.engine.set_fan_level(level)
 
     def _overlay_toggled(self, on: bool):
         self.store.settings.overlay = on
@@ -455,17 +449,16 @@ class MainWindow(QMainWindow):
             self._overlay.show()
 
     def _offer_admin(self):
+        """Без наших вопросов: сразу просим права у системы. На Windows это один раз, дальше программа сама
+        запускается с правами (задача планировщика); на Linux из пакета .deb права вообще не нужны."""
         from .elevate import relaunch_as_admin
-        if dlg.confirm(self, tr("Разгон GPU"),
-                       tr("Для разгона нужны права администратора. Перезапустить PlayBoosted от имени администратора?"),
-                       tr("Перезапустить"), tr("Не сейчас")):
-            if relaunch_as_admin():
-                if sys.platform == "win32":
-                    self.quit_app()
-                else:                    # Linux: ждём ввода пароля; новая копия сама попросит эту закрыться
-                    self.toast(tr("Введите пароль в окне системы. Программа перезапустится сама."))
-            else:
-                self.toast(tr("Не удалось получить права администратора"))
+        if relaunch_as_admin():
+            if sys.platform == "win32":
+                self.quit_app()
+            else:                                # Linux без пакета: ждём пароля, новая копия сама закроет эту
+                self.toast(tr("Подтвердите в окне системы: это нужно для разгона и кулера"))
+        else:
+            self.toast(tr("Без прав администратора разгон и кулер не работают"))
 
     # ------------------------------------------------------------ уведомления и вопросы
     def toast(self, text: str):

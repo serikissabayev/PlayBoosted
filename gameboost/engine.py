@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .config import Store, atomic_write_json, data_dir, read_json, win_basename
 from .gpu import GpuMonitor
+from . import fan as fanmod
 from . import gpuoc
 from .i18n import tr, retr
 from .power import session_ending
@@ -45,7 +46,7 @@ class Tracked:
 
 class Engine:
     def __init__(self, store: Store, power: PowerBackend, gpu: GpuMonitor, lister=None,
-                 clock=None, state_file: Path | None = None, oc=None):
+                 clock=None, state_file: Path | None = None, oc=None, fan=None, temps=None):
         self.store = store
         self.power = power
         self.gpu = gpu
@@ -76,6 +77,17 @@ class Engine:
         self.oc_actual: int | None = None         # смещение, прочитанное из драйвера
         self._foreign_logged: int | None = None
         self._oc_fail_at: float | None = None
+        # кулер: уровень запоминается между запусками; после падения с ручными оборотами сначала возвращаем Авто
+        self.fan = fan if fan is not None else fanmod.FanControl(None)
+        self.fan_level = max(0, min(int(store.settings.fan_level or 0), 3))
+        if self.fan.available and self.fan_level not in self.fan.levels:
+            self.fan_level = fanmod.AUTO
+        self.fan_applied: int | None = None if store.settings.fan_dirty else fanmod.AUTO
+        self.fan_error = ""                       # "" | admin | unsupported | failed
+        self.fan_note = ""                        # "hot": сам вернулся в Авто из-за нагрева
+        self._fan_fail_at: float | None = None
+        self._fan_check_at = 0.0
+        self._temps = temps                       # функция -> (GPU °C | None, CPU °C | None); для тестов
 
     # ------------------------------------------------------------ журнал
     def _log(self, text: str) -> None:
@@ -209,6 +221,7 @@ class Engine:
             # 4. режим питания
             self._update_power(now)
             self._sync_oc(now)
+            self._sync_fan(now)
             if changed:
                 self._save_state()
 
@@ -297,6 +310,9 @@ class Engine:
         """auto | game | quiet. Применяется сразу."""
         with self.lock:
             self.store.settings.mode = mode
+            if mode != "game" and self.oc_level:      # «Авто» или «Тихий»: разгон снимается, ручка встаёт на OFF
+                self.oc_level = 0
+                self.store.settings.oc_level = 0
             self.store.save()
             self._fail_at = None
             self._log({"auto": tr("Режим: авто"), "game": tr("Режим: принудительно игровой"),
@@ -315,6 +331,11 @@ class Engine:
         with self.lock:
             if self.oc_applied or self.oc_stuck or self.store.settings.oc_dirty:
                 self._oc_off(log_it=False)            # наш разгон всегда снимается при закрытии программы
+            if self.fan.available and (self.fan_applied != fanmod.AUTO or self.store.settings.fan_dirty):
+                if self.fan.apply(fanmod.AUTO) == fanmod.OK:  # кулер при закрытии программы возвращается в Авто
+                    self.fan_applied = fanmod.AUTO
+                    self.store.settings.fan_dirty = False
+                    self.store.save()
             if self.store.settings.restore_on_exit and self.applied is not None and not session_ending():
                 self._apply("default")
                 self._log(tr("Выход: возвращён обычный режим питания"))
@@ -323,7 +344,7 @@ class Engine:
 
     # ------------------------------------------------------------ разгон GPU
     def want_oc(self) -> int:
-        """Разгон работает только при ручном режиме «Игра»."""
+        """Разгон работает только в режиме «Игра» (поворот крутилки сам его включает)."""
         s = self.store.settings
         return self.oc_level if s.mode == "game" else 0
 
@@ -411,6 +432,84 @@ class Engine:
                        gpuoc.LOCKED: tr("Разгон GPU заблокирован производителем ноутбука или драйвером (допустимое смещение 0 МГц)")
                        }.get(code, tr("Разгон GPU не удалось включить")))
 
+    # ------------------------------------------------------------ кулер
+    def set_fan_level(self, level: int) -> None:
+        with self.lock:
+            self.fan_level = max(0, min(int(level), 3))
+            self.store.settings.fan_level = self.fan_level
+            self.store.save()
+            self.fan_error = ""
+            self.fan_note = ""
+            self._fan_fail_at = None
+            self._sync_fan(self.clock())
+
+    def _overheat(self) -> tuple[str, float] | None:
+        """Перегрев для ручных «Низкий»/«Средний»: (что, °C) или None."""
+        try:
+            if self._temps is not None:
+                gpu, cpu = self._temps()
+            else:
+                gpu = self.oc.temperature() if hasattr(self.oc, "temperature") else None
+                cpu = None
+                if sys.platform.startswith("linux"):
+                    from . import linux
+                    cpu = linux.cpu_temp()
+        except Exception:  # noqa: BLE001
+            return None
+        if gpu is not None and gpu >= fanmod.SAFE_GPU_C:
+            return "GPU", gpu
+        if cpu is not None and cpu >= fanmod.SAFE_CPU_C:
+            return "CPU", cpu
+        return None
+
+    def _sync_fan(self, now: float) -> None:
+        if not self.fan.available:
+            return
+        want = self.fan_level
+        if want in (fanmod.LOW, fanmod.MEDIUM):
+            hot = self._overheat()
+            if hot:
+                what, t = hot
+                self._log(tr("Кулер переключён в «Авто»: {what} нагрелся до {t}°C", what=what, t=round(t)))
+                self.fan_level = want = fanmod.AUTO
+                self.store.settings.fan_level = fanmod.AUTO
+                self.store.save()
+                self.fan_note = "hot"
+        if want == self.fan_applied:
+            if want != fanmod.AUTO and now - self._fan_check_at >= 10:
+                self._fan_check_at = now
+                if self.fan.drifted(want):          # прошивка ноутбука перебила наши обороты: ставим снова
+                    self.fan_applied = None
+            if want == self.fan_applied:
+                return
+        if self._fan_fail_at is not None and now - self._fan_fail_at < 30:
+            return
+        if want != fanmod.AUTO and not self.store.settings.fan_dirty:
+            self.store.settings.fan_dirty = True      # метка на диск ДО смены оборотов
+            self.store.save()
+        code = self.fan.apply(want)
+        if code == fanmod.OK:
+            if want != self.fan_applied or self.fan_error:
+                self._log(tr("Кулер: {name}", name=self.FAN_NAMES()[want]))
+            self.fan_applied, self.fan_error, self._fan_fail_at = want, "", None
+            self._fan_check_at = now
+            if want == fanmod.AUTO and self.store.settings.fan_dirty:
+                self.store.settings.fan_dirty = False
+                self.store.save()
+        else:
+            if code != self.fan_error:
+                self._log({fanmod.NO_ADMIN: tr("Кулер: нужны права администратора"),
+                           fanmod.UNSUPPORTED: tr("Кулер: этот компьютер не даёт менять обороты")}.get(
+                    code, tr("Кулер: не удалось переключить, повторю позже")))
+            self.fan_error, self._fan_fail_at = code, now
+            if code in (fanmod.NO_ADMIN, fanmod.UNSUPPORTED) and want != fanmod.AUTO and self.fan_applied == fanmod.AUTO:
+                self.store.settings.fan_dirty = False   # ничего не поменялось
+                self.store.save()
+
+    @staticmethod
+    def FAN_NAMES() -> dict:  # noqa: N802
+        return {0: tr("Авто"), 1: tr("Низкий"), 2: tr("Средний"), 3: tr("Максимум")}
+
     def set_oc_level(self, level: int) -> None:
         with self.lock:
             self.oc_level = max(0, min(int(level), 4))
@@ -438,6 +537,9 @@ class Engine:
                        "error": self.oc_error, "actual": self.oc_actual, "vendor": getattr(self.oc, "vendor", ""),
                        "name": getattr(self.oc, "name", ""), "available": bool(getattr(self.oc, "available", False)),
                        "level": self.oc_level},
+                "fan": {"available": self.fan.available, "name": self.fan.name, "levels": list(self.fan.levels),
+                        "level": self.fan_level, "applied": self.fan_applied, "error": self.fan_error,
+                        "note": self.fan_note, "hint": self.fan.hint, "rpm": self.fan.rpm() if self.fan.available else []},
                 "log": [f"{ts}  {retr(m)}" for ts, m in self.logbuf],
             }
 

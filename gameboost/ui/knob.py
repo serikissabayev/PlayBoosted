@@ -1,4 +1,4 @@
-"""Крутилка разгона GPU: 4 точки уровня сверху (Low, Medium, High, Critical) и ручка с риской."""
+"""Крутилки: разгон GPU (OFF + Low, Medium, High, Critical) и кулер (AUTO + Low, Medium, Max). Ручка с риской."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,14 +11,23 @@ from PySide6.QtWidgets import QWidget
 # углы от вертикали (по часовой): положение «выкл» и четыре уровня
 ANGLES = [-118.0, -57.0, -19.0, 19.0, 57.0]
 COLORS = ["#10b981", "#f59e0b", "#f97316", "#f43f5e"]       # emerald, amber, orange, crimson
+FAN_ANGLES = [-118.0, -45.0, 6.0, 57.0]
+FAN_COLORS = ["#38bdf8", "#3b82f6", "#a855f7"]               # голубой, синий, фиолетовый
 
 
 class OcKnob(QWidget):
     level_requested = Signal(int)          # 0..4, пользователь повернул ручку
     locked_clicked = Signal()              # нажали, когда ручка неактивна (не тот режим)
 
-    def __init__(self):
+    def __init__(self, angles=None, colors=None, zero_text: str = "OFF", title: str = "", confirm_last: bool = True):
         super().__init__()
+        self.angles = list(angles or ANGLES)
+        self.colors = list(colors or COLORS)
+        self.max_level = len(self.angles) - 1
+        self.zero_text = zero_text
+        self.title = title
+        self.confirm_last = confirm_last        # на последнее положение перетаскиванием не попасть (Critical)
+        self.disabled_levels: set[int] = set()  # недоступные положения (например, у HP только Авто и Максимум)
         self.setFixedSize(92, 92)
         self._level = 0
         self._dark = True
@@ -79,19 +88,25 @@ class OcKnob(QWidget):
     def level_at(self, pos: QPointF) -> int:
         c = self._center()
         ang = math.degrees(math.atan2(pos.x() - c.x(), -(pos.y() - c.y())))      # 0 = вверх, по часовой
-        return min(range(5), key=lambda i: abs(((ang - ANGLES[i]) + 180) % 360 - 180))
+        return min(range(len(self.angles)), key=lambda i: abs(((ang - self.angles[i]) + 180) % 360 - 180))
+
+    def _allowed(self, lv: int) -> bool:
+        return lv not in self.disabled_levels
 
     # --- события
     def mousePressEvent(self, e):                # noqa: N802
         if self._active:
-            self.level_requested.emit(self.level_at(e.position()))
+            lv = self.level_at(e.position())
+            if self._allowed(lv):
+                self.level_requested.emit(lv)
         else:
             self.locked_clicked.emit()
 
     def mouseMoveEvent(self, e):                 # noqa: N802
         if self._active and e.buttons() & Qt.MouseButton.LeftButton:
             lv = self.level_at(e.position())
-            if lv != self._level and lv < 4:        # на Critical перетаскиванием не попасть: только осознанный клик
+            last = self.max_level if self.confirm_last else self.max_level + 1
+            if lv != self._level and lv < last and self._allowed(lv):   # на Critical перетаскиванием не попасть
                 self.level_requested.emit(lv)
 
     def wheelEvent(self, e):                     # noqa: N802
@@ -100,7 +115,11 @@ class OcKnob(QWidget):
             return
         if True:
             step = 1 if e.angleDelta().y() > 0 else -1
-            self.level_requested.emit(max(0, min(4, self._level + step)))
+            lv = self._level + step
+            while 0 <= lv <= self.max_level and not self._allowed(lv):
+                lv += step
+            if 0 <= lv <= self.max_level:
+                self.level_requested.emit(lv)
 
     # --- рисование
     def paintEvent(self, e):                     # noqa: N802
@@ -109,7 +128,7 @@ class OcKnob(QWidget):
         on = self._active
         c = self._center()
         dark = self._dark
-        lvl_col = QColor(COLORS[self._level - 1]) if (on and self._level > 0) else None
+        lvl_col = QColor(self.colors[self._level - 1]) if (on and self._level > 0) else None
 
         # 1. Мягкое анимированное свечение за крутилкой (уровни 1..4)
         if lvl_col is not None:
@@ -135,8 +154,8 @@ class OcKnob(QWidget):
         tick_outer = 34.5
         tick_inner = 31.5
         for step in range(19):
-            ang = ANGLES[0] + (ANGLES[-1] - ANGLES[0]) * (step / 18.0)
-            is_active_tick = on and self._level > 0 and ang <= ANGLES[self._level] + 0.5
+            ang = self.angles[0] + (self.angles[-1] - self.angles[0]) * (step / 18.0)
+            is_active_tick = on and self._level > 0 and ang <= self.angles[self._level] + 0.5
             tc = QColor(lvl_col) if is_active_tick else QColor(255, 255, 255, 45) if dark else QColor(15, 23, 42, 45)
             if not on:
                 tc.setAlpha(22)
@@ -163,12 +182,12 @@ class OcKnob(QWidget):
 
         # 3. LED-точки уровней сверху
         fg = QColor(241, 245, 249) if dark else QColor(15, 23, 42)
-        for i in range(1, 5):
-            pt = self._pt(c, 39.0, ANGLES[i])
+        for i in range(1, self.max_level + 1):
+            pt = self._pt(c, 39.0, self.angles[i])
             lit = on and self._level >= i
-            col = QColor(COLORS[i - 1]) if lit else QColor(fg)
+            col = QColor(self.colors[i - 1]) if lit else QColor(fg)
             if not lit:
-                col.setAlpha(55 if on else 24)
+                col.setAlpha((55 if on else 24) if self._allowed(i) else 14)
             if lit:
                 halo = QRadialGradient(pt, 7.5)
                 hc = QColor(col)
@@ -196,7 +215,12 @@ class OcKnob(QWidget):
         tc = QColor(fg)
         tc.setAlpha((220 if self._level == 0 else 110) if on else 45)
         p.setPen(tc)
-        p.drawText(QRectF(0, self.height() - 17, 36, 14), Qt.AlignmentFlag.AlignCenter, "OFF")
+        p.drawText(QRectF(0, self.height() - 17, 36, 14), Qt.AlignmentFlag.AlignCenter, self.zero_text)
+        if self.title:                           # подпись крутилки снизу справа: GPU / FAN
+            tc2 = QColor(fg)
+            tc2.setAlpha(150 if on else 45)
+            p.setPen(tc2)
+            p.drawText(QRectF(self.width() - 40, self.height() - 17, 40, 14), Qt.AlignmentFlag.AlignCenter, self.title)
 
         # 5. Падающая тень под металлической ручкой
         r = 24.5
@@ -212,7 +236,7 @@ class OcKnob(QWidget):
         if self._cap_pm is not None:
             p.save()
             p.translate(c)
-            p.rotate(ANGLES[self._level])
+            p.rotate(self.angles[self._level])
             if not on:
                 p.setOpacity(0.45)
             d = r * 2.0
@@ -220,7 +244,7 @@ class OcKnob(QWidget):
             p.restore()
             # Светящаяся LED-метка поверх риски на активном уровне
             if lvl_col is not None:
-                a = ANGLES[self._level]
+                a = self.angles[self._level]
                 p1, p2 = self._pt(c, r - 8.5, a), self._pt(c, r - 2.2, a)
                 glow_pen = QColor(lvl_col)
                 glow_pen.setAlpha(130)
@@ -256,7 +280,7 @@ class OcKnob(QWidget):
             p.setPen(QPen(QColor(255, 255, 255, 28 if dark else 170), 0.9))
             p.drawEllipse(c, ir, ir)
 
-            a = ANGLES[self._level]
+            a = self.angles[self._level]
             p1, p2 = self._pt(c, 8.5, a), self._pt(c, ir - 3.0, a)
             mark = QColor(lvl_col) if lvl_col is not None else QColor(fg)
             if lvl_col is not None:

@@ -15,12 +15,111 @@ def is_admin() -> bool:
         return False
 
 
+# ---------------------------------------------------------------- Windows: права один раз
+# После первого согласия в UAC программа (уже с правами) создаёт задачу планировщика «запускать с наивысшими
+# правами». Дальше обычный запуск (ярлык, автозагрузка) тихо перезапускает себя через эту задачу, без окна UAC.
+ADMIN_TASK = "PlayBoostedAdmin"
+_NOWIN = 0x08000000
+
+
+def _exe_and_args() -> tuple[str, list[str]]:
+    if getattr(sys, "frozen", False):
+        return sys.executable, []
+    py = sys.executable
+    pyw = os.path.join(os.path.dirname(py), "pythonw.exe")
+    return (pyw if os.path.exists(pyw) else py), [os.path.abspath(sys.argv[0])]
+
+
+def task_xml_command(xml: str) -> tuple[str, str]:
+    """(Command, Arguments) из XML задачи планировщика."""
+    import re
+    cmd = re.search(r"<Command>(.*?)</Command>", xml, re.S)
+    arg = re.search(r"<Arguments>(.*?)</Arguments>", xml, re.S)
+    unq = lambda t: t.replace("&quot;", '"').replace("&amp;", "&").strip().strip('"')   # noqa: E731
+    return (unq(cmd.group(1)) if cmd else "", unq(arg.group(1)) if arg else "")
+
+
+def admin_task_ok() -> bool:
+    """Задача есть и запускает именно эту копию программы."""
+    if sys.platform != "win32":
+        return False
+    import subprocess
+    try:
+        r = subprocess.run(["schtasks", "/Query", "/TN", ADMIN_TASK, "/XML"], capture_output=True, text=True,
+                           creationflags=_NOWIN, timeout=10)
+    except Exception:  # noqa: BLE001
+        return False
+    if r.returncode != 0:
+        return False
+    cmd, args = task_xml_command(r.stdout)
+    exe, extra = _exe_and_args()
+    same = os.path.normcase(os.path.abspath(cmd)) == os.path.normcase(os.path.abspath(exe))
+    return same and all(a in args for a in extra)
+
+
+def ensure_admin_task() -> bool:
+    """Вызывается в копии с правами: создаёт или обновляет задачу (путь к программе мог смениться)."""
+    if sys.platform != "win32" or not is_admin() or admin_task_ok():
+        return False
+    import subprocess
+    exe, extra = _exe_and_args()
+    tr_line = subprocess.list2cmdline([exe] + extra + ["--elevated"])
+    try:
+        r = subprocess.run(["schtasks", "/Create", "/TN", ADMIN_TASK, "/TR", tr_line, "/SC", "ONCE", "/ST", "00:00",
+                            "/RL", "HIGHEST", "/F"], capture_output=True, text=True, creationflags=_NOWIN, timeout=15)
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def run_admin_task(minimized: bool = False) -> bool:
+    if sys.platform != "win32":
+        return False
+    import subprocess
+    try:
+        from ..config import data_dir
+        (data_dir() / "elevate_minimized.flag").write_text("1" if minimized else "0", encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        r = subprocess.run(["schtasks", "/Run", "/TN", ADMIN_TASK], capture_output=True, text=True,
+                           creationflags=_NOWIN, timeout=10)
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def take_minimized_flag() -> bool:
+    """Копия, запущенная задачей: нужно ли стартовать свёрнутой (как просили при обычном запуске)."""
+    try:
+        from ..config import data_dir
+        f = data_dir() / "elevate_minimized.flag"
+        v = f.read_text(encoding="utf-8").strip() == "1"
+        f.unlink()
+        return v
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def delete_admin_task() -> None:
+    if sys.platform != "win32":
+        return
+    import subprocess
+    try:
+        subprocess.run(["schtasks", "/Delete", "/TN", ADMIN_TASK, "/F"], capture_output=True, text=True,
+                       creationflags=_NOWIN, timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def relaunch_as_admin() -> bool:
-    """Запускает новую копию с запросом UAC. True, если пользователь согласился."""
+    """Новая копия с правами. Windows: через задачу без вопросов, если она уже есть; иначе один раз UAC."""
     if sys.platform.startswith("linux"):
         return _relaunch_pkexec()
     if sys.platform != "win32":
         return False
+    if admin_task_ok() and run_admin_task():
+        return True
     import ctypes
     if getattr(sys, "frozen", False):
         exe, args = sys.executable, []

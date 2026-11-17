@@ -15,7 +15,7 @@ from .. import autostart
 from ..i18n import tr
 from . import icons
 from . import pick_dialog as dlg
-from .knob import OcKnob
+from .knob import FAN_ANGLES, FAN_COLORS, OcKnob
 from .running_panel import RunningPanel
 
 
@@ -54,6 +54,8 @@ def _tip(widget, text: str):
 class HomePage(QWidget):
     mode_chosen = Signal(str)
     oc_changed = Signal(int)
+    fan_changed = Signal(int)
+    notice = Signal(str)                        # короткое пояснение внизу окна (вместо диалогов)
     overlay_toggled = Signal(bool)
     diagnostics_requested = Signal()
 
@@ -89,16 +91,30 @@ class HomePage(QWidget):
         seg.setSpacing(6)
         top = QHBoxLayout()
         top.setSpacing(12)
-        self.knob = OcKnob()
+        self.fan_knob = OcKnob(FAN_ANGLES, FAN_COLORS, zero_text="AUTO", title="FAN", confirm_last=False)
+        self.fan_knob.level_requested.connect(self._fan_turned)
+        self.fan_knob.locked_clicked.connect(self._fan_locked)
+        self._fan_snap: dict = {}
+        top.addWidget(self.fan_knob)
+        self.knob = OcKnob(title="GPU")
         self.knob.level_requested.connect(self._knob_turned)
         self.knob.locked_clicked.connect(self._knob_locked)
         self._oc_snap: dict = {}
         top.addWidget(self.knob)
+        caps = QVBoxLayout()
+        caps.setSpacing(4)
+        caps.addStretch(1)
         self.oc_caption = _label("", "sub", True)
         self.oc_caption.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.oc_caption.setWordWrap(False)
-        self.oc_caption.setMinimumWidth(230)
-        top.addWidget(self.oc_caption, 1)
+        self.oc_caption.setMinimumWidth(200)
+        self.fan_caption = _label("", "sub", True)
+        self.fan_caption.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.fan_caption.setWordWrap(False)
+        caps.addWidget(self.oc_caption)
+        caps.addWidget(self.fan_caption)
+        caps.addStretch(1)
+        top.addLayout(caps, 1)
         seg.addLayout(top)
         seg.addWidget(_label(tr("Управление"), "sub"), 0, Qt.AlignmentFlag.AlignRight)
         row = QHBoxLayout()
@@ -132,7 +148,7 @@ class HomePage(QWidget):
         seg_box.setLayout(seg)
         seg.setContentsMargins(0, 0, 0, 0)
         seg_box.setFixedHeight(196)
-        seg_box.setMinimumWidth(400)
+        seg_box.setMinimumWidth(470)
         cl.addWidget(seg_box)
         lay.addWidget(card)
 
@@ -209,18 +225,34 @@ class HomePage(QWidget):
     OC_NAMES = {0: "", 1: "Low", 2: "Medium", 3: "High", 4: "Critical"}
 
     def _knob_turned(self, level: int):
+        """Поворот крутилки разгона. Подтверждение только для Critical; режим «Игра» включается сам."""
         if level == 4 and not dlg.confirm(
                 self, tr("Разгон GPU: Critical"),
-                tr("Critical: +10% к частоте видеокарты. Это риск нестабильности, перегрева и вылетов игры. "
-                   "Гарантия может не покрывать последствия. Включить?"),
-                tr("Включить"), tr("Отмена")):
+                tr("Critical: +10% к частоте видеокарты. Это уже много: возможны артефакты на экране, вылеты игры "
+                   "и сильный нагрев. Если что-то пойдёт не так, просто поверните ручку обратно. Включить?"),
+                tr("Включить Critical"), tr("Отмена")):
             return
+        if level > 0 and not self._oc_snap.get("game", False):
+            self.mode_chosen.emit("game")
+            self.notice.emit(tr("Включён режим «Игра»: разгон работает в нём"))
         self.oc_changed.emit(level)
 
     def _knob_locked(self):
-        """Крутилка нажата не в режиме «Игра»: мигаем кнопкой «Игра», чтобы было понятно, что нажать."""
-        if not self._oc_snap.get("game", False):
-            self.blink(self.seg_buttons["game"])
+        if not self._oc_snap.get("available", False):
+            self.notice.emit(tr("Эта видеокарта не поддерживает разгон"))
+
+    def _fan_turned(self, level: int):
+        self.fan_changed.emit(level)
+
+    def _fan_locked(self):
+        f = self._fan_snap
+        self.notice.emit(self._fan_unavailable_text(f.get("hint", "")))
+
+    @staticmethod
+    def _fan_unavailable_text(hint: str) -> str:
+        if hint == "thinkpad":
+            return tr("ThinkPad: управление кулером выключено в системе. Включается параметром thinkpad_acpi fan_control=1")
+        return tr("Этот компьютер не даёт программам управлять кулером, им командует сам ноутбук")
 
     def blink(self, btn, times: int = 6, ms: int = 160):
         if getattr(btn, "_blinking", False):
@@ -246,8 +278,7 @@ class HomePage(QWidget):
     def _update_oc(self, snap: dict):
         oc = snap["oc"]
         game = snap["setting"] == "game"
-        usable = game and oc["available"]
-        self.knob.set_active(usable)
+        self.knob.set_active(bool(oc["available"]))
         self._oc_snap = {"game": game, "available": oc["available"]}
         self.knob.set_level(oc["level"])
         name = self.OC_NAMES[oc["level"]]
@@ -257,11 +288,9 @@ class HomePage(QWidget):
             if oc["vendor"] == "AMD":
                 txt = tr("AMD Radeon найдена, разгон для неё пока не включён")
         elif oc["error"] == "stuck":
-            txt = tr("Разгон НЕ снят! Перезагрузите компьютер")
-        elif not game:
-            txt = tr("Разгон GPU: выберите режим «Игра»")
+            txt = tr("Снимаю разгон, пробую ещё раз…")
         elif oc["error"] == "admin":
-            txt = tr("Нужны права администратора")
+            txt = tr("Разгон: жду разрешения системы")
         elif oc["error"] == "hot":
             txt = tr("Разгон снят из-за перегрева")
         elif oc["error"] in ("locked", "unsupported"):
@@ -276,15 +305,61 @@ class HomePage(QWidget):
             txt = tr("Разгон GPU: выкл")
         self.oc_caption.setText(txt)
         tip = tr("Разгон видеокарты: точки сверху Low 3%, Medium 5%, High 7%, Critical 10% от максимальной частоты. "
-                 "Работает только в режиме «Игра», сбрасывается при выходе из режима и при закрытии программы")
+                 "Поворот ручки сам включает режим «Игра». Разгон снимается, если выбрать «Авто» или «Тихий», "
+                 "при закрытии программы и при нагреве видеокарты до 87°C")
+        if oc["error"] == "stuck":
+            tip += "\n" + tr("Если надпись не пропадает минуту, перезагрузите компьютер: после перезагрузки частота всегда заводская")
         tip += "\n" + tr("С клавиатуры, даже из игры: Ctrl+Shift+PgUp выше, Ctrl+Shift+PgDown ниже (до High)")
         if oc["name"]:
             tip += "\n" + oc["name"]
         self.knob.setToolTip(tip)
         self.oc_caption.setToolTip(tip)
 
+    FAN_PCT = {1: 35, 2: 60, 3: 100}
+
+    def _update_fan(self, snap: dict):
+        f = snap.get("fan") or {}
+        self._fan_snap = f
+        avail = bool(f.get("available"))
+        self.fan_knob.set_active(avail)
+        levels = set(f.get("levels") or [])
+        self.fan_knob.disabled_levels = {i for i in range(1, 4) if avail and i not in levels}
+        self.fan_knob.set_level(int(f.get("level", 0)) if avail else 0)
+        names = {0: tr("Авто"), 1: tr("Низкий"), 2: tr("Средний"), 3: tr("Максимум")}
+        lvl = int(f.get("level", 0))
+        rpm = [r for r in (f.get("rpm") or []) if r > 0]
+        rpm_txt = ("  ·  " + " / ".join(str(r) for r in rpm) + " " + tr("об/мин")) if rpm else ""
+        if not avail:
+            txt = tr("Кулер: управление недоступно")
+        elif f.get("error") == "admin":
+            txt = tr("Кулер: жду разрешения системы")
+        elif f.get("error") in ("unsupported",):
+            txt = tr("Кулер: этот компьютер не даёт менять обороты")
+        elif f.get("error"):
+            txt = tr("Кулер: не получилось, пробую ещё раз")
+        elif lvl == 0 and f.get("note") == "hot":
+            txt = tr("Кулер: Авто (включилось само, было жарко)") + rpm_txt
+        elif lvl == 0:
+            txt = tr("Кулер: Авто") + rpm_txt
+        else:
+            txt = tr("Кулер: {name} {pct}%", name=names[lvl], pct=self.FAN_PCT[lvl]) + rpm_txt
+        self.fan_caption.setText(txt)
+        if avail:
+            tip = tr("Кулер: AUTO управляет ноутбук, дальше Низкий 35%, Средний 60%, Максимум 100%. "
+                     "Если на «Низком» или «Среднем» станет жарко (видеокарта {g}°C, процессор {c}°C), кулер сам вернётся "
+                     "в «Авто». При закрытии программы тоже возвращается «Авто»", g=83, c=90)
+            if levels == {0, 3}:
+                tip += "\n" + tr("У этого ноутбука есть только «Авто» и «Максимум»")
+            if f.get("name"):
+                tip += "\n" + f["name"]
+        else:
+            tip = self._fan_unavailable_text(f.get("hint", ""))
+        self.fan_knob.setToolTip(tip)
+        self.fan_caption.setToolTip(tip)
+
     def update_state(self, snap: dict, n_games: int):
         self._update_oc(snap)
+        self._update_fan(snap)
         mode = snap["effective"]
         key = (mode, snap["power_ok"])
         if key != self._last_mode:

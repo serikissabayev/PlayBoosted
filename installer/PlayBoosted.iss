@@ -61,6 +61,7 @@ Filename: "{app}\{#AppExe}"; Description: "Запустить PlayBoosted"; Flag
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"
 Filename: "{app}\{#AppExe}"; Parameters: "--cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "Cleanup"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN PlayBoostedWatchdog /F"; Flags: runhidden; RunOnceId: "DelTask"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN PlayBoostedAdmin /F"; Flags: runhidden; RunOnceId: "DelAdminTask"
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v PlayBoosted /f"; Flags: runhidden; RunOnceId: "DelRun"
 
 [Code]

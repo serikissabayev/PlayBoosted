@@ -2,7 +2,7 @@
 
 Вызывается при удалении (Steam: installscript.vdf, блок Run Process On Uninstall; установщик Inno: UninstallRun).
 Снимает автозапуск и задачу планировщика, возвращает обычный режим питания и 100% процессора,
-сбрасывает разгон GPU, удаляет запись имени приложения для уведомлений. Настройки пользователя не трогает.
+сбрасывает разгон GPU, возвращает кулер в «Авто», удаляет запись имени приложения для уведомлений. Настройки пользователя не трогает.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import sys
 log = logging.getLogger("gameboost.cleanup")
 
 
-def run(power=None, oc=None, autostart=None) -> list[str]:
+def run(power=None, oc=None, autostart=None, fan=None) -> list[str]:
     """Возвращает список выполненных шагов (для журнала и тестов). Каждый шаг независим: сбой одного не мешает остальным."""
     done: list[str] = []
     if autostart is None:
@@ -32,6 +32,20 @@ def run(power=None, oc=None, autostart=None) -> list[str]:
         done.append("oc")
     except Exception:  # noqa: BLE001
         log.exception("cleanup oc")
+    try:
+        from . import fan as fanmod
+        f = fan if fan is not None else fanmod.create()
+        if f.available:
+            f.apply(fanmod.AUTO)
+        done.append("fan")
+    except Exception:  # noqa: BLE001
+        log.exception("cleanup fan")
+    try:
+        from .ui.elevate import delete_admin_task
+        delete_admin_task()
+        done.append("admin_task")
+    except Exception:  # noqa: BLE001
+        log.exception("cleanup admin task")
     try:
         from .power import OVERLAY_BALANCED, Profile, create_backend
         (power or create_backend(False)).apply(Profile("default", OVERLAY_BALANCED, 100, 100))

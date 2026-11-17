@@ -182,6 +182,20 @@ def _main() -> int:
             sock.write(b"show")
             sock.waitForBytesWritten(500)
         return 0
+    if sys.platform == "win32" and not args.elevated and not args.dry_run:
+        # права уже давали раньше: тихо перезапускаемся с ними через задачу планировщика, без окна UAC
+        from gameboost.ui import elevate
+        if not elevate.is_admin() and elevate.admin_task_ok():
+            lock.unlock()
+            if elevate.run_admin_task(minimized=args.minimized):
+                return 0
+            got = lock.tryLock(100)
+            if not got:
+                return 0
+    if args.elevated and sys.platform == "win32":
+        from gameboost.ui import elevate
+        if elevate.take_minimized_flag():
+            args.minimized = True
 
     from gameboost.ui import icons
     from gameboost.ui.controller import Controller
@@ -202,7 +216,8 @@ def _main() -> int:
     power = create_backend(args.dry_run)
     gpu = create_monitor()
     from gameboost.gpuoc import create_oc
-    engine = Engine(store, power, gpu, oc=create_oc())
+    from gameboost import fan as fanmod
+    engine = Engine(store, power, gpu, oc=create_oc(), fan=fanmod.create())
     ctl = Controller(store, engine)
     win = MainWindow(ctl, power)
 
@@ -230,6 +245,9 @@ def _main() -> int:
         win.show()
     from PySide6.QtCore import QTimer
     QTimer.singleShot(1500, ctl.maybe_autoscan)
+    if sys.platform == "win32":           # копия с правами: дальше запускаться с ними без окна UAC
+        from gameboost.ui import elevate
+        QTimer.singleShot(3000, elevate.ensure_admin_task)
     from gameboost.config import APP_VERSION
     log.info("PlayBoosted %s запущен", APP_VERSION)
     _quit_on_signals(app)
