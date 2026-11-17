@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -67,3 +70,18 @@ jobs:
             PlayBoosted-Setup.exe
             PlayBoosted-Windows-portable.zip
           retention-days: 30
+
+      - name: Publish the build to branch windows-build
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item PlayBoosted-Setup.exe, PlayBoosted-Windows-portable.zip out\
+          Set-Content out\BUILD.txt "Built from commit ${{ github.sha }} on $(Get-Date -Format u)"
+          cd out
+          git init -q -b windows-build
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add .
+          git commit -q -m "Windows build ${{ github.sha }}"
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" windows-build
