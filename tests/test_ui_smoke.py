@@ -257,7 +257,8 @@ def test_glass_stylesheet_and_unsupported_platform(ui):
     app, win, ctl, procs, eng = ui
     from gameboost.ui import backdrop
     from gameboost.ui.theme import stylesheet
-    assert not backdrop.supported()          # на Linux эффект выключен, окно остаётся непрозрачным
+    if not sys.platform == "win32":
+        assert not backdrop.supported()      # на Linux эффект выключен, окно остаётся непрозрачным
     assert win.settings.bd.currentData() == "aurora"
     g = stylesheet("light", "", True)
     assert "QComboBox QAbstractItemView { background: rgba(" in g      # стекло: полупрозрачные всплывающие списки

@@ -1,3 +1,4 @@
+import sys
 import time
 
 import pytest
@@ -150,6 +151,7 @@ def test_hook_failure_reported():
     assert not f.running and "не удалось" in f.status
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="только Linux")
 def test_null_backend_on_linux_says_windows_only():
     s = Settings(mouse_enabled=True)
     f = MouseFilter(s)

@@ -62,6 +62,7 @@ def test_battery_watts(tmp_path):
     assert linux.battery_watts(str(tmp_path)) == (pytest.approx(15.0), True)
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="только Linux")
 def test_rapl_meter(tmp_path):
     p = tmp_path / "intel-rapl:0"
     p.mkdir()
@@ -99,6 +100,7 @@ def test_linux_power_profile_and_cpu_limit(tmp_path, monkeypatch):
     assert ["/usr/bin/powerprofilesctl", "set", "power-saver"] in calls
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="только Linux")
 def test_linux_power_without_root_skips_limit(tmp_path, monkeypatch):
     cpu = tmp_path / "cpu0" / "cpufreq"
     cpu.mkdir(parents=True)
@@ -126,6 +128,7 @@ def test_autostart_desktop_file(tmp_path, monkeypatch):
     assert autostart.set_autostart(False) and not f.exists()
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="только Linux")
 def test_pkexec_command_keeps_user_environment():
     env = {"DISPLAY": ":0", "XAUTHORITY": "/home/u/.Xauthority", "HOME": "/root"}
     cmd = pkexec_command(["/opt/pb/main.py", "--minimized"], env, False, "/usr/bin/python3", "/home/u")

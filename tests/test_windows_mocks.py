@@ -121,6 +121,7 @@ def test_pdh_monitor_sums_per_pid(monkeypatch, english):
     assert out == {100: 60.0, 200: 80.0}
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="только Linux")
 def test_gpu_factory_falls_back_to_null_on_linux():
     from gameboost.gpu import create_monitor, NullGpuMonitor
     assert isinstance(create_monitor(), NullGpuMonitor)
