@@ -7,7 +7,7 @@ call build_exe.bat
 :built
 if exist "dist\PlayBoosted\PlayBoosted.exe" goto :findiscc
 echo Could not get PlayBoosted.exe
-pause
+if not defined CI pause
 exit /b 1
 :findiscc
 call :find
@@ -19,7 +19,7 @@ if defined ISCC goto :compile
 echo.
 echo Inno Setup not found. Download it from https://jrsoftware.org/isdl.php
 echo Install it and run this file again.
-pause
+if not defined CI pause
 exit /b 1
 :compile
 echo Building installer...
@@ -30,12 +30,12 @@ echo.
 echo ==============================================
 echo  DONE: PlayBoosted-Setup.exe is next to this file
 echo ==============================================
-pause
+if not defined CI pause
 exit /b 0
 :err
 echo.
 echo [ERROR] Installer build failed. See messages above.
-pause
+if not defined CI pause
 exit /b 1
 :find
 set "ISCC="

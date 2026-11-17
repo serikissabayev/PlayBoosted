@@ -15,7 +15,7 @@ echo.
 echo [ERROR] Python not found.
 echo Install Python 3.12 or newer from https://www.python.org/downloads/windows/
 echo and tick "Add python.exe to PATH". Then open a NEW window and run this file again.
-pause
+if not defined CI pause
 exit /b 1
 :havepy
 echo Using Python: %PY%
@@ -45,10 +45,10 @@ echo.
 echo ==============================================
 echo  DONE: folder dist\PlayBoosted (PlayBoosted.exe and lib)
 echo ==============================================
-pause
+if not defined CI pause
 exit /b 0
 :err
 echo.
 echo [ERROR] Build failed. Read the messages above (check internet, Python version).
-pause
+if not defined CI pause
 exit /b 1

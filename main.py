@@ -82,6 +82,9 @@ def setup_logging():
 def selftest(args) -> int:
     """Проверка без окна: что видит программа на этом компьютере."""
     from gameboost import scanner
+    if sys.stdout is None:                  # собранный .exe без консоли: пишем отчёт в файл рядом с настройками
+        sys.stdout = open(data_dir() / "selftest.txt", "w", encoding="utf-8")
+        sys.stderr = sys.stdout
     print("=== PlayBoosted selftest ===")
     print("Платформа:", sys.platform)
     power = create_backend(args.dry_run)
@@ -90,6 +93,10 @@ def selftest(args) -> int:
     from gameboost.gpuoc import create_oc
     oc = create_oc()
     print("Разгон GPU:", type(oc).__name__, "|", oc.diagnostics() if hasattr(oc, "diagnostics") else (oc.vendor or "нет карты"))
+    from gameboost import fan as fanmod
+    fc = fanmod.create()
+    print("Кулер:", (fc.backend.kind + " " + fc.name) if fc.available else ("недоступен " + fc.hint).strip(),
+          "| уровни:", list(fc.levels), "| через помощника" if fc.via_helper else "")
     gpu = create_monitor()
     print("GPU-монитор:", type(gpu).__name__, "|", gpu.status)
     if gpu.available:
