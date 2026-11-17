@@ -75,8 +75,10 @@
 
 Крутилка FAN: Авто, Низкий (35%), Средний (60%), Максимум (100%). Что поддерживается:
 
-- ThinkPad: `/proc/acpi/ibm/fan`. Нужен параметр модуля `thinkpad_acpi fan_control=1`
-  (`echo "options thinkpad_acpi fan_control=1" | sudo tee /etc/modprobe.d/thinkpad_acpi.conf`, затем перезагрузка).
+- ThinkPad: `/proc/acpi/ibm/fan`. По умолчанию Ubuntu запрещает программам управлять кулером ThinkPad.
+  Нажмите на серую ручку FAN: программа сама запишет параметр `thinkpad_acpi fan_control=1`
+  в `/etc/modprobe.d/playboosted-thinkpad.conf` и перезапустит модуль. Если модуль занят, заработает
+  после перезагрузки. При удалении пакета файл удаляется.
 - HP (hp-wmi): только Авто и Максимум.
 - Любой датчик с ручным ШИМ в `/sys/class/hwmon` (Dell, ASUS, многие ПК).
 - Вентиляторы видеокарты NVIDIA (обычно только у настольных карт).

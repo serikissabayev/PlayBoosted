@@ -56,6 +56,7 @@ class HomePage(QWidget):
     oc_changed = Signal(int)
     fan_changed = Signal(int)
     notice = Signal(str)                        # короткое пояснение внизу окна (вместо диалогов)
+    fan_enable_requested = Signal()             # ThinkPad: включить управление кулером одним нажатием
     overlay_toggled = Signal(bool)
     diagnostics_requested = Signal()
 
@@ -245,13 +246,18 @@ class HomePage(QWidget):
         self.fan_changed.emit(level)
 
     def _fan_locked(self):
-        f = self._fan_snap
-        self.notice.emit(self._fan_unavailable_text(f.get("hint", "")))
+        hint = self._fan_snap.get("hint", "")
+        if hint in ("thinkpad", "thinkpad_reboot"):    # ещё раз пробуем включить сразу, без перезагрузки
+            self.fan_enable_requested.emit()
+            return
+        self.notice.emit(self._fan_unavailable_text(hint))
 
     @staticmethod
     def _fan_unavailable_text(hint: str) -> str:
         if hint == "thinkpad":
-            return tr("ThinkPad: управление кулером выключено в системе. Включается параметром thinkpad_acpi fan_control=1")
+            return tr("ThinkPad: нажмите на ручку FAN, и программа включит управление кулером")
+        if hint == "thinkpad_reboot":
+            return tr("Управление кулером включено, заработает после перезагрузки компьютера")
         return tr("Этот компьютер не даёт программам управлять кулером, им командует сам ноутбук")
 
     def blink(self, btn, times: int = 6, ms: int = 160):
@@ -329,7 +335,11 @@ class HomePage(QWidget):
         lvl = int(f.get("level", 0))
         rpm = [r for r in (f.get("rpm") or []) if r > 0]
         rpm_txt = ("  ·  " + " / ".join(str(r) for r in rpm) + " " + tr("об/мин")) if rpm else ""
-        if not avail:
+        if not avail and f.get("hint") == "thinkpad":
+            txt = tr("Кулер: нажмите на ручку, чтобы включить")
+        elif not avail and f.get("hint") == "thinkpad_reboot":
+            txt = tr("Кулер: заработает после перезагрузки компьютера")
+        elif not avail:
             txt = tr("Кулер: управление недоступно")
         elif f.get("error") == "admin":
             txt = tr("Кулер: жду разрешения системы")

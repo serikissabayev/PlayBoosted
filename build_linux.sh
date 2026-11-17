@@ -55,6 +55,8 @@ cat > "$PKG/DEBIAN/postrm" <<'POSTRM'
 set -e
 if [ "$1" = "purge" ] || [ "$1" = "remove" ]; then
   update-desktop-database -q /usr/share/applications 2>/dev/null || true
+  # ThinkPad: parameter written when the user enabled fan control from the app
+  rm -f /etc/modprobe.d/playboosted-thinkpad.conf
 fi
 exit 0
 POSTRM

@@ -32,6 +32,8 @@ SAFE_CPU_C = 90
 HWMON = "/sys/class/hwmon"
 THINKPAD_PROC = "/proc/acpi/ibm/fan"
 STATE_FILE = "/run/playboosted-fan.json"         # исходные режимы ШИМ (пишет помощник от root; очищается при перезагрузке)
+THINKPAD_CONF = "/etc/modprobe.d/playboosted-thinkpad.conf"
+THINKPAD_OPTION = "options thinkpad_acpi fan_control=1\n"
 
 
 def _read(path: str) -> str | None:
@@ -243,7 +245,7 @@ def detect(hwmon: str = HWMON, proc: str = THINKPAD_PROC, nvml=True, state_file:
         if isinstance(tp, ThinkpadFan):
             return tp, ""
         if tp == "thinkpad_locked":
-            hint = "thinkpad"
+            hint = "thinkpad_reboot" if os.path.exists(THINKPAD_CONF) else "thinkpad"
         channels, chips = [], []
         for hw in sorted(glob.glob(f"{hwmon}/hwmon*")):
             chip = _read(f"{hw}/name") or ""
@@ -319,3 +321,24 @@ def create() -> FanControl:
         from . import roothelper
         via = roothelper.available()
     return FanControl(backend, hint, via)
+
+
+def enable_thinkpad(conf: str = THINKPAD_CONF, proc: str = THINKPAD_PROC, run=None) -> str:
+    """От root: разрешить управление кулером ThinkPad. Записываем параметр модуля (переживёт перезагрузку) и пробуем
+    перезагрузить модуль, чтобы заработало сразу. "ok" — уже работает, "reboot" — после перезагрузки, "failed"."""
+    import subprocess
+    if isinstance(ThinkpadFan.detect(proc), ThinkpadFan):
+        return OK
+    try:
+        Path(conf).parent.mkdir(parents=True, exist_ok=True)
+        Path(conf).write_text(THINKPAD_OPTION, encoding="utf-8")
+    except OSError as e:
+        log.warning("thinkpad conf: %s", e)
+        return FAILED
+    run = run or (lambda cmd: subprocess.run(cmd, capture_output=True, timeout=20).returncode)
+    try:
+        if run(["modprobe", "-r", "thinkpad_acpi"]) == 0:
+            run(["modprobe", "thinkpad_acpi"])
+    except Exception:  # noqa: BLE001
+        pass
+    return OK if isinstance(ThinkpadFan.detect(proc), ThinkpadFan) else "reboot"

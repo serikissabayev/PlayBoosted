@@ -60,6 +60,14 @@ def fan(level: int) -> str:
     return out if rc == 0 and out in ("ok", "unsupported", "failed") else "failed"
 
 
+def fan_enable() -> str:
+    """ThinkPad: включить управление кулером. "ok" | "reboot" | "admin" | "failed"."""
+    rc, out = call("fan-enable", "1")
+    if rc in (126, 127):
+        return "admin"
+    return out if rc == 0 and out in ("ok", "reboot") else "failed"
+
+
 def cpu_max(pct: int) -> bool:
     rc, out = call("cpu-max", str(int(pct)))
     return rc == 0 and out.startswith("ok")
@@ -102,6 +110,12 @@ def main(argv: list[str]) -> int:
             return 0
         code = backend.apply(val)
         print(code if code in ("ok", "unsupported") else "failed")
+        return 0
+    if cmd == "fan-enable":
+        if val != 1:
+            return 2
+        from . import fan as fanmod
+        print(fanmod.enable_thinkpad())
         return 0
     if cmd == "cpu-max":
         if not 5 <= val <= 100:

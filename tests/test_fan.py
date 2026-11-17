@@ -277,3 +277,85 @@ def test_knob_skips_disabled_levels():
                      Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
     k.wheelEvent(ev)
     assert got == [3]                                   # колесо перепрыгивает недоступные положения
+
+
+# ------------------------------------------------------------------ ThinkPad: включение одним нажатием
+_TP_LOCKED = "status:\t\tenabled\nspeed:\t\t3100\nlevel:\t\tauto\n"
+_TP_OPEN = _TP_LOCKED + "commands:\tlevel <level> (<level> is 0-7, auto, disengaged, full-speed)\n"
+
+
+def test_enable_thinkpad_reload_works(tmp_path):
+    proc, conf = tmp_path / "fan", tmp_path / "tp.conf"
+    proc.write_text(_TP_LOCKED)
+    cmds = []
+
+    def run(cmd):
+        cmds.append(cmd)
+        if cmd == ["modprobe", "thinkpad_acpi"]:
+            proc.write_text(_TP_OPEN)                   # модуль перезагружен с fan_control=1
+        return 0
+    assert fanmod.enable_thinkpad(str(conf), str(proc), run) == "ok"
+    assert conf.read_text() == "options thinkpad_acpi fan_control=1\n"
+    assert cmds == [["modprobe", "-r", "thinkpad_acpi"], ["modprobe", "thinkpad_acpi"]]
+    b, _ = fanmod.detect(str(tmp_path / "nohw"), str(proc), nvml=False)
+    assert isinstance(b, fanmod.ThinkpadFan)
+
+
+def test_enable_thinkpad_needs_reboot_when_module_busy(tmp_path):
+    proc, conf = tmp_path / "fan", tmp_path / "tp.conf"
+    proc.write_text(_TP_LOCKED)
+    cmds = []
+    assert fanmod.enable_thinkpad(str(conf), str(proc), lambda c: cmds.append(c) or 1) == "reboot"
+    assert cmds == [["modprobe", "-r", "thinkpad_acpi"]] and conf.exists()   # модуль занят: второй modprobe не трогаем
+
+
+def test_enable_thinkpad_already_on(tmp_path):
+    proc, conf = tmp_path / "fan", tmp_path / "tp.conf"
+    proc.write_text(_TP_OPEN)
+    assert fanmod.enable_thinkpad(str(conf), str(proc), lambda c: 1 / 0) == "ok" and not conf.exists()
+
+
+def test_reboot_hint_when_conf_written(tmp_path, monkeypatch):
+    proc, conf = tmp_path / "fan", tmp_path / "tp.conf"
+    proc.write_text(_TP_LOCKED)
+    monkeypatch.setattr(fanmod, "THINKPAD_CONF", str(conf))
+    assert fanmod.detect(str(tmp_path / "nohw"), str(proc), nvml=False)[1] == "thinkpad"
+    conf.write_text("x")
+    assert fanmod.detect(str(tmp_path / "nohw"), str(proc), nvml=False)[1] == "thinkpad_reboot"
+
+
+def test_helper_fan_enable(monkeypatch):
+    from gameboost import roothelper
+    monkeypatch.setattr(roothelper, "call", lambda *a: (0, "reboot"))
+    assert roothelper.fan_enable() == "reboot"
+    monkeypatch.setattr(roothelper, "call", lambda *a: (126, ""))
+    assert roothelper.fan_enable() == "admin"
+    monkeypatch.setattr(roothelper.os, "geteuid", lambda: 0, raising=False)
+    assert roothelper.main(["fan-enable", "2"]) == 2
+
+
+def test_click_grey_fan_knob_on_thinkpad_enables(ui, monkeypatch):
+    """Серая ручка FAN на ThinkPad: одно нажатие включает управление, без терминала и без диалогов."""
+    app, win, ctl, procs, eng = ui
+    from gameboost import roothelper
+    eng.fan = fanmod.FanControl(None, "thinkpad")
+    win.refresh()
+    h = win.home
+    assert not h.fan_knob.is_active() and "нажмите" in h.fan_caption.text().lower()
+    monkeypatch.setattr(roothelper, "available", lambda: True)
+    calls = []
+    monkeypatch.setattr(roothelper, "fan_enable", lambda: calls.append(1) or "ok")
+    monkeypatch.setattr(fanmod, "create", lambda: FakeFan())
+    toasts = []
+    monkeypatch.setattr(win, "toast", toasts.append)
+    h.fan_knob.locked_clicked.emit()
+    import time
+    for _ in range(50):
+        app.processEvents()
+        if not getattr(win, "_fan_enabling", False):
+            break
+        time.sleep(0.05)
+    app.processEvents()
+    assert calls == [1] and eng.fan.available and h.fan_knob.is_active()
+    assert any("Готово" in t or "Done" in t for t in toasts)
+    eng.fan = fanmod.FanControl(None)
