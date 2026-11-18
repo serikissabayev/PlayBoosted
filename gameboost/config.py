@@ -118,6 +118,8 @@ class Settings:
     fan_level: int = 0                # кулер: 0 Авто, 1 Низкий, 2 Средний, 3 Максимум
     fan_dirty: bool = False           # мы переключали кулер и ещё не вернули Авто (переживает падение программы)
     oc_dirty: bool = False            # мы ставили разгон и ещё не подтвердили его снятие (переживает падение программы)
+    smart: bool = True                # «Умный режим»: программа решает сама (выключено = прежнее поведение)
+    clock_dirty: bool = False         # мы ограничивали частоту видеокарты и ещё не сняли (переживает падение)
     ui_ver: int = 0                   # версия оформления; 0 = файл от старой сборки
     # --- антидребезг мыши ---
     mouse_enabled: bool = False
@@ -140,6 +142,12 @@ class Game:
     api: str = ""
     enabled: bool = True
     profile: str = "full"             # full: игровой режим; light: энергосбережение, но CPU без лимита
+    # умный режим: что программа выучила про эту игру
+    profile_by: str = ""              # "" | user (выбрал человек, умный режим не трогает) | smart
+    smart_class: str = ""             # "" не решено | light | heavy
+    smart_off: bool = False           # «Не трогай эту игру»: умный режим её не касается
+    oc_level: int = -1                # запомненный разгон для игры: -1 нет, 0..3
+    oc_ceiling: int = 4               # потолок разгона, который игра выдержала (снижается при нагреве и сбоях)
 
 
 class Store:
@@ -196,9 +204,11 @@ class Store:
         with self.lock:
             self.hidden.discard(game.id)
             old = self.games.get(game.id)
-            if old:  # обновляем, но сохраняем выбор пользователя
+            if old:  # обновляем, но сохраняем выбор пользователя и то, что выучил умный режим
                 game.enabled = old.enabled
                 game.profile = old.profile
+                for f in ("profile_by", "smart_class", "smart_off", "oc_level", "oc_ceiling"):
+                    setattr(game, f, getattr(old, f))
                 if old.source == "manual":
                     game.source = "manual"
             self.games[game.id] = game
@@ -249,6 +259,7 @@ class Store:
         with self.lock:
             if game_id in self.games and profile in ("full", "light"):
                 self.games[game_id].profile = profile
+                self.games[game_id].profile_by = "user"     # выбор человека умный режим больше не меняет
                 self.save()
 
     def set_profile_by_exe(self, name: str, profile: str) -> list[str]:
@@ -258,6 +269,7 @@ class Store:
             for g in self.games.values():
                 if any(win_basename(e).lower() == n for e in g.exes):
                     g.profile = profile
+                    g.profile_by = "user"
                     done.append(g.name)
             if done:
                 self.save()

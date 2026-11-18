@@ -48,6 +48,67 @@ class FakeGpuMonitor(GpuMonitor):
         return dict(self.values)
 
 
+class GpuVram:
+    """Windows: видеопамять каждого процесса (счётчики «GPU Process Memory», как в диспетчере задач), МБ."""
+
+    def __init__(self):
+        import win32pdh  # type: ignore
+        self._pdh = win32pdh
+        self._query = win32pdh.OpenQuery()
+        self._counters: dict[str, object] = {}
+        self._at = 0.0
+
+    def _refresh(self):
+        pdh = self._pdh
+        try:
+            inst = pdh.EnumObjectItems(None, None, "GPU Process Memory", pdh.PERF_DETAIL_WIZARD)[1]
+        except Exception:  # noqa: BLE001
+            inst = []
+        for i in set(self._counters) - set(inst):
+            try:
+                pdh.RemoveCounter(self._counters.pop(i))
+            except Exception:  # noqa: BLE001
+                self._counters.pop(i, None)
+        for i in inst:
+            if i not in self._counters:
+                try:
+                    self._counters[i] = pdh.AddEnglishCounter(self._query, rf"\GPU Process Memory({i})\Dedicated Usage")
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def sample(self) -> dict[int, float]:
+        pdh = self._pdh
+        if time.monotonic() - self._at > 10:
+            self._at = time.monotonic()
+            self._refresh()
+        try:
+            pdh.CollectQueryData(self._query)
+        except Exception:  # noqa: BLE001
+            return {}
+        out: dict[int, float] = {}
+        for inst, h in self._counters.items():
+            m = _PID_RE.search(inst)
+            if not m:
+                continue
+            try:
+                _, val = pdh.GetFormattedCounterValue(h, pdh.PDH_FMT_LARGE)
+            except Exception:  # noqa: BLE001
+                continue
+            pid = int(m.group(1))
+            out[pid] = out.get(pid, 0.0) + float(val) / (1024 * 1024)
+        return out
+
+
+def create_vram():
+    """Источник видеопамяти по процессам или None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        return GpuVram()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class PdhGpuMonitor(GpuMonitor):
     def __init__(self):
         import win32pdh  # type: ignore

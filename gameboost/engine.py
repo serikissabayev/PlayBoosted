@@ -18,6 +18,7 @@ from .config import Store, atomic_write_json, data_dir, read_json, win_basename
 from .gpu import GpuMonitor
 from . import fan as fanmod
 from .session import SessionWatch
+from . import smart as smartmod
 from . import gpuoc
 from .i18n import tr, retr
 from .power import session_ending
@@ -43,6 +44,7 @@ class Tracked:
     label: str       # человекочитаемое имя игры
     since: float     # wall-clock
     profile: str = "full"   # full: Best Performance; light: энергосбережение, но CPU без лимита
+    game_id: str = ""       # игра из списка (для умного режима)
 
 
 class Engine:
@@ -78,6 +80,25 @@ class Engine:
         self.oc_actual: int | None = None         # смещение, прочитанное из драйвера
         self._foreign_logged: int | None = None
         self._oc_fail_at: float | None = None
+        # умный режим
+        self.smart_notes: deque[dict] = deque()  # короткие сообщения для окна: {"text", "game_id", "action"}
+        self._obs: dict[str, smartmod.Observation] = {}
+        self.bat_low = False
+        self.battery_probe = smartmod.battery
+        self.crash_probe = smartmod.app_crashed_since
+        self.tdr_probe = smartmod.driver_reset_since
+        self.vram = None                          # Windows: видеопамять процессов (создаётся при первом замере)
+        self._vram_tried = False
+        self.fps_source = None                    # функция pid -> кадры/с (окно даёт её от PresentMon)
+        self.refresh_hz: float | None = None      # частота экрана (окно сообщает)
+        self.clock_cap = 0                        # ограничение частоты видеокарты для лёгких игр, % (0 = нет)
+        self._cap_target = smartmod.CAP_START
+        self._cap_at = 0.0
+        self._cap_failed = False
+        self.fan_boost = False
+        self._oc_step_at = -1e9
+        self._hot_at = -1e9
+        self._tdr_at = 0.0
         # кулер: уровень запоминается между запусками; после падения с ручными оборотами сначала возвращаем Авто
         self.fan = fan if fan is not None else fanmod.FanControl(None)
         self.fan_level = max(0, min(int(store.settings.fan_level or 0), 3))
@@ -129,6 +150,9 @@ class Engine:
             self._empty_since = None if self.tracked else now - 1e9
             if self.oc_stuck:                     # прошлый запуск упал или был убит с нашим разгоном: снимаем сразу,
                 self._oc_off()                    # а если не выйдет, повторяем каждый тик до подтверждения
+            if self.store.settings.clock_dirty and self._set_cap(0):   # то же для ограничения частоты
+                self.store.settings.clock_dirty = False
+                self.store.save()
             self._log(tr("Мониторинг запущен. GPU: {gpu}", gpu=self.gpu.status))
 
     def _save_state(self) -> None:
@@ -156,8 +180,8 @@ class Engine:
             if not g.enabled:
                 continue
             for exe in g.exes:
-                paths[os.path.normcase(exe)] = (g.name, g.profile)
-                names[win_basename(exe).lower()] = (g.name, g.profile)
+                paths[os.path.normcase(exe)] = (g.name, g.profile, g.id)
+                names[win_basename(exe).lower()] = (g.name, g.profile, g.id)
         return paths, names
 
     def _match_known(self, p: ProcInfo, paths, names) -> str | None:
@@ -210,6 +234,12 @@ class Engine:
                 self.fan_applied = fanmod.AUTO
                 self.store.settings.fan_dirty = False
                 self.store.save()
+        if self.clock_cap or self.store.settings.clock_dirty:
+            if self._set_cap(0):
+                self.clock_cap = 0
+                self.store.settings.clock_dirty = False
+                self.store.save()
+        self.fan_boost = False
         if self.applied is not None and self.applied != "default" and not session_ending():
             self._apply("default")
         self.applied = None
@@ -233,6 +263,7 @@ class Engine:
                     del self.tracked[pid]
                     changed = True
                     self._log(tr("Игра закрыта: {label} (PID {pid})", label=t.label, pid=pid))
+                    self._smart_game_closed(t)
 
             # 2. игры из списка: запоминаем сразу. Название и профиль подтягиваем из списка на каждом шаге,
             #    поэтому смена профиля «лёгкая/обычная» и удаление игры из списка действуют на уже запущенный процесс
@@ -241,13 +272,13 @@ class Engine:
                 hit = self._match_known(p, paths, names) if (paths or names) else None
                 t = self.tracked.get(pid)
                 if hit:
-                    label, prof = hit
+                    label, prof, gid = hit
                     if t is None:
-                        self.tracked[pid] = Tracked(pid, p.ctime, p.name, p.exe, "known", label, time.time(), prof)
+                        self.tracked[pid] = Tracked(pid, p.ctime, p.name, p.exe, "known", label, time.time(), prof, gid)
                         changed = True
                         self._log(tr("Запущена игра из списка: {label} (PID {pid})", label=label, pid=pid))
-                    elif (t.label, t.profile, t.reason) != (label, prof, "known"):
-                        t.label, t.profile, t.reason = label, prof, "known"
+                    elif (t.label, t.profile, t.reason, t.game_id) != (label, prof, "known", gid):
+                        t.label, t.profile, t.reason, t.game_id = label, prof, "known", gid
                         changed = True
                 elif t is not None and t.reason == "known":
                     del self.tracked[pid]       # игру убрали из списка или выключили «Отслеживать»
@@ -268,10 +299,13 @@ class Engine:
             if s.live_detect:
                 changed |= self._live(procs, util, now)
 
-            # 4. режим питания
+            # 4. умный режим: батарея, лёгкие игры, сбои драйвера
+            self._smart_tick(now)
+            # 5. режим питания
             self._update_power(now)
             self._sync_oc(now)
             self._sync_fan(now)
+            self._sync_clock_cap(now)
             if changed:
                 self._save_state()
 
@@ -294,9 +328,10 @@ class Engine:
                     changed = True
                     self._log(tr("Пойман по нагрузке GPU: {name} (PID {pid}, {u}%)", name=p.name, pid=pid, u=f"{u:.0f}"))
                     key = (p.exe or p.name).lower()
-                    if s.ask_unknown and key not in self._asked:
+                    if (s.smart or s.ask_unknown) and key not in self._asked:
                         self._asked.add(key)
-                        self.unknown_events.append({"name": label, "exe": p.exe, "proc": p.name})
+                        # умный режим: окно добавит игру в список само, без вопроса
+                        self.unknown_events.append({"name": label, "exe": p.exe, "proc": p.name, "auto": bool(s.smart)})
         for pid in [k for k, h in self._hot.items() if pid_dead(k, procs) or now - h["last"] > 3 * (GRACE_SEC + s.poll_interval)]:
             self._hot.pop(pid, None)
         return changed
@@ -309,6 +344,8 @@ class Engine:
             return m
         if self.tracked:
             self._empty_since = None
+            if self.store.settings.smart and self.bat_low:
+                return "light"                    # умный режим: батарея на исходе — всё экономно
             return "game" if any(t.profile != "light" for t in self.tracked.values()) else "light"
         if self._empty_since is None:
             self._empty_since = now
@@ -381,6 +418,11 @@ class Engine:
         with self.lock:
             if self.oc_applied or self.oc_stuck or self.store.settings.oc_dirty:
                 self._oc_off(log_it=False)            # наш разгон всегда снимается при закрытии программы
+            if self.clock_cap or self.store.settings.clock_dirty:
+                if self._set_cap(0):                  # и ограничение частоты для лёгких игр тоже
+                    self.clock_cap = 0
+                    self.store.settings.clock_dirty = False
+                    self.store.save()
             if self.fan.available and (self.fan_applied != fanmod.AUTO or self.store.settings.fan_dirty):
                 if self.fan.apply(fanmod.AUTO) == fanmod.OK:  # кулер при закрытии программы возвращается в Авто
                     self.fan_applied = fanmod.AUTO
@@ -394,9 +436,254 @@ class Engine:
 
     # ------------------------------------------------------------ разгон GPU
     def want_oc(self) -> int:
-        """Разгон работает только в режиме «Игра» (поворот крутилки сам его включает)."""
+        """Разгон работает в режиме «Игра» (поворот крутилки сам его включает). В умном режиме ещё и в «Авто»:
+        для запущенной игры ставится запомненный для неё уровень (не выше того, что она выдержала)."""
         s = self.store.settings
-        return self.oc_level if s.mode == "game" else 0
+        if s.smart and (self.bat_low or self.oc_error == "hot"):
+            return 0
+        if s.mode == "game":
+            return self.oc_level
+        if s.smart and s.mode == "auto":
+            lv = 0
+            for g in self._smart_games():
+                if g.oc_level > 0:
+                    lv = max(lv, min(g.oc_level, g.oc_ceiling))
+            return lv
+        return 0
+
+    # ------------------------------------------------------------ умный режим
+    def _smart_games(self):
+        """Игры из списка, которые сейчас запущены и которые умный режим может трогать."""
+        out, seen = [], set()
+        for t in self.tracked.values():
+            g = self.store.games.get(t.game_id) if t.game_id else None
+            if g is not None and not g.smart_off and g.id not in seen:
+                seen.add(g.id)
+                out.append(g)
+        return out
+
+    def _note(self, text: str, game_id: str = "", action: str = "") -> None:
+        self._log(text)
+        self.smart_notes.append({"text": text, "game_id": game_id, "action": action})
+
+    def _lower_ceiling(self, games, level: int) -> None:
+        for g in games:
+            g.oc_ceiling = max(0, min(g.oc_ceiling, level))
+            if g.oc_level > g.oc_ceiling:
+                g.oc_level = g.oc_ceiling
+        self.store.save()
+
+    def _step_down(self, now: float, why: str, temp: int | None = None) -> None:
+        """Разгон на ступень ниже и запомнить этот потолок для запущенных игр."""
+        if now - self._oc_step_at < 45 or self.oc_applied <= 0:
+            return
+        self._oc_step_at = now
+        new = self.oc_applied - 1
+        games = self._smart_games()
+        self._lower_ceiling(games, new)
+        if self.store.settings.mode == "game":
+            self.oc_level = new
+            self.store.settings.oc_level = min(new, 3)
+            self.store.save()
+        name = gpuoc.LEVEL_NAMES.get(new, "Off") if new else tr("выкл")
+        gid = games[0].id if games else ""
+        if why == "hot":
+            self._note(tr("Видеокарта нагрелась до {t}°C: разгон снижен до {name} и запомнен для этой игры",
+                          t=temp, name=name), gid, "leave")
+        else:
+            self._note(tr("Драйвер видеокарты дал сбой при разгоне: разгон снижен до {name} и запомнен для этой игры",
+                          name=name), gid, "leave")
+
+    def _smart_game_closed(self, t: Tracked) -> None:
+        """Игра закрылась при включённом разгоне: если она упала или упал драйвер, в следующий раз ступень ниже."""
+        s = self.store.settings
+        if not s.smart or not t.game_id or self.oc_applied <= 0:
+            return
+        g = self.store.games.get(t.game_id)
+        if g is None or g.smart_off:
+            return
+        try:
+            crashed = self.crash_probe(60, t.exe) or self.tdr_probe(60)
+        except Exception:  # noqa: BLE001
+            crashed = False
+        if crashed:
+            self._lower_ceiling([g], self.oc_applied - 1)
+            self._note(tr("{name} вылетела при разгоне: в следующий раз разгон для неё будет ступенью ниже",
+                          name=g.name), g.id, "leave")
+
+    def _vram_now(self) -> dict[int, float]:
+        if self.vram is None and not self._vram_tried:
+            self._vram_tried = True
+            from .gpu import create_vram
+            self.vram = create_vram()
+        try:
+            if self.vram is not None:
+                return self.vram.sample()
+            fn = getattr(self.oc, "process_vram_mb", None)
+            return fn() if fn else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _smart_tick(self, now: float) -> None:
+        s = self.store.settings
+        if not s.smart:
+            self.bat_low = False
+            return
+        # батарея
+        try:
+            low = smartmod.low_battery(self.battery_probe())
+        except Exception:  # noqa: BLE001
+            low = False
+        if low != self.bat_low:
+            self.bat_low = low
+            self._note(tr("Батарея садится: игры в экономном режиме, разгон снят") if low
+                       else tr("Питание от сети: обычный режим игр возвращён"))
+        # после перегрева: разгон по памяти игры возвращается, когда остыло и прошло 2 минуты (или игра закрыта)
+        if self.oc_error == "hot":
+            try:
+                t = self.oc.temperature() if hasattr(self.oc, "temperature") else None
+            except Exception:  # noqa: BLE001
+                t = None
+            if not self.tracked or (t is not None and t < 75 and now - self._hot_at >= 120):
+                self.oc_error = ""
+        # сбой драйвера во время игры с разгоном
+        if self.oc_applied > 0 and now - self._tdr_at >= 15:
+            self._tdr_at = now
+            try:
+                if self.tdr_probe(20):
+                    self._step_down(now, "driver")
+            except Exception:  # noqa: BLE001
+                pass
+        # лёгкая или тяжёлая игра
+        need = [(t, self.store.games.get(t.game_id)) for t in self.tracked.values() if t.game_id]
+        need = [(t, g) for t, g in need if g is not None and not g.smart_off and not g.smart_class]
+        if not need:
+            return
+        power = None
+        vram: dict[int, float] = {}
+        for t, g in need:
+            known = smartmod.known_class(t.exe, t.name)
+            if known:
+                self._classify(g, "light" if known == "light" else "heavy")
+                continue
+            if power is None:
+                try:
+                    power = self.oc.power_ratio() if hasattr(self.oc, "power_ratio") else None
+                except Exception:  # noqa: BLE001
+                    power = None
+                vram = self._vram_now()
+            obs = self._obs.get(g.id)
+            if obs is None:
+                obs = self._obs[g.id] = smartmod.Observation(now)
+            obs.add(now, power if len(self.tracked) == 1 else None, vram.get(t.pid))
+            if obs.ready(now):
+                verdict = obs.verdict()
+                self._obs.pop(g.id, None)
+                self._classify(g, verdict or "heavy")
+
+    def _classify(self, g, verdict: str) -> None:
+        g.smart_class = verdict
+        if verdict == "light" and g.profile_by != "user" and g.profile != "light":
+            g.profile, g.profile_by = "light", "smart"
+            for t in self.tracked.values():
+                if t.game_id == g.id:
+                    t.profile = "light"
+            self._note(tr("{name}: лёгкая игра — тихий режим, ноутбук не будет шуметь", name=g.name), g.id, "leave")
+        self.store.save()
+
+    def _cap_wanted(self) -> bool:
+        s = self.store.settings
+        if not s.smart or s.mode != "auto" or not self.tracked or self.oc_applied > 0 or self._cap_failed:
+            return False
+        if not getattr(self.oc, "available", False):
+            return False
+        for t in self.tracked.values():
+            g = self.store.games.get(t.game_id) if t.game_id else None
+            if g is None or g.smart_off or g.profile != "light" or smartmod.known_class(t.exe, t.name) == "competitive":
+                return False
+        return True
+
+    def _set_cap(self, pct: int) -> bool:
+        try:
+            ok = bool(self.oc.set_clock_cap(pct))
+        except Exception:  # noqa: BLE001
+            ok = False
+        return ok
+
+    def _sync_clock_cap(self, now: float) -> None:
+        """Лёгкие игры: ограничиваем частоту видеокарты, пока кадров с запасом больше частоты экрана."""
+        if self.paused or self._resume_at is not None:
+            return
+        if not self._cap_wanted():
+            if self.clock_cap or self.store.settings.clock_dirty:
+                if self._set_cap(0) or not self.clock_cap:
+                    self.clock_cap = 0
+                    self._cap_target = smartmod.CAP_START
+                    if self.store.settings.clock_dirty:
+                        self.store.settings.clock_dirty = False
+                        self.store.save()
+            return
+        if self.clock_cap and now - self._cap_at >= 10:
+            self._cap_at = now
+            fps = None
+            if self.fps_source is not None:
+                try:
+                    fps = self.fps_source()
+                except Exception:  # noqa: BLE001
+                    fps = None
+            self._cap_target = smartmod.next_cap(self._cap_target, fps, self.refresh_hz)
+        target = self._cap_target
+        if target == self.clock_cap:
+            return
+        if not self.store.settings.clock_dirty:
+            self.store.settings.clock_dirty = True
+            self.store.save()
+        if self._set_cap(target if target < 100 else 0):
+            if not self.clock_cap:
+                self._log(tr("Лёгкая игра: частота видеокарты ограничена {pct}%, чтобы было тише", pct=target))
+            self.clock_cap = target
+            self._cap_at = now
+        else:
+            self._cap_failed = True               # драйвер не умеет: больше не пробуем в этом запуске
+            self.store.settings.clock_dirty = False
+            self.store.save()
+            self._log(tr("Ограничение частоты видеокарты не поддерживается: для лёгких игр остаётся экономное питание"))
+
+    def set_smart(self, on: bool) -> None:
+        with self.lock:
+            self.store.settings.smart = bool(on)
+            self.store.save()
+            if not on:
+                self.bat_low = False
+                self.fan_boost = False
+                self._obs.clear()
+            self._log(tr("Умный режим включён") if on else tr("Умный режим выключен: программа работает по-старому"))
+            now = self.clock()
+            self._update_power(now)
+            self._sync_oc(now)
+            self._sync_fan(now)
+            self._sync_clock_cap(now)
+
+    def leave_game_alone(self, game_id: str) -> str:
+        """«Не трогай эту игру»: умный режим её больше не касается, его решения для неё отменяются."""
+        with self.lock:
+            g = self.store.games.get(game_id)
+            if g is None:
+                return ""
+            g.smart_off = True
+            if g.profile_by == "smart":
+                g.profile, g.profile_by = "full", ""
+                for t in self.tracked.values():
+                    if t.game_id == g.id:
+                        t.profile = "full"
+            g.oc_ceiling = 4
+            self.store.save()
+            self._log(tr("{name}: умный режим больше не трогает эту игру", name=g.name))
+            now = self.clock()
+            self._update_power(now)
+            self._sync_oc(now)
+            self._sync_clock_cap(now)
+            return g.name
 
     def _oc_off(self, log_it: bool = True) -> bool:
         """Снять разгон. Считаем его снятым ТОЛЬКО после подтверждения; иначе состояние «stuck» и повторы."""
@@ -438,12 +725,18 @@ class Engine:
                 t = self.oc.temperature() if hasattr(self.oc, "temperature") else None
             except Exception:  # noqa: BLE001
                 t = None
+            if (t is not None and self.store.settings.smart and self.oc_applied >= 2
+                    and smartmod.STEP_DOWN_C <= t < gpuoc.TEMP_LIMIT_C):
+                self._step_down(now, "hot", t)
             if t is not None and t >= gpuoc.TEMP_LIMIT_C:
+                if self.store.settings.smart:
+                    self._lower_ceiling(self._smart_games(), self.oc_applied - 1)
                 self._oc_off(log_it=False)
                 self.oc_level = 0
                 self.store.settings.oc_level = 0
                 self.store.save()
                 self.oc_error = "hot"
+                self._hot_at = now
                 self._log(tr("Разгон GPU снят: видеокарта нагрелась до {t}°C (предел {lim}°C)", t=t, lim=gpuoc.TEMP_LIMIT_C))
                 return
         want = self.want_oc()
@@ -518,6 +811,27 @@ class Engine:
         if not self.fan.available or self.paused or self._resume_at is not None:
             return
         want = self.fan_level
+        if self.store.settings.smart and want == fanmod.AUTO and fanmod.MAX in self.fan.levels:
+            heavy = any(t.profile != "light" for t in self.tracked.values())
+            try:
+                gt = self.oc.temperature() if hasattr(self.oc, "temperature") else None
+            except Exception:  # noqa: BLE001
+                gt = None
+            if self._temps is not None:
+                try:
+                    gt = self._temps()[0]
+                except Exception:  # noqa: BLE001
+                    pass
+            if heavy and gt is not None and gt >= smartmod.FAN_BOOST_C and not self.fan_boost:
+                self.fan_boost = True
+                self._log(tr("Игра, видеокарта {t}°C: кулер на максимум, пока не остынет", t=round(gt)))
+            elif self.fan_boost and (not heavy or gt is None or gt <= smartmod.FAN_CALM_C):
+                self.fan_boost = False
+                self._log(tr("Остыло: кулер снова в «Авто»"))
+            if self.fan_boost:
+                want = fanmod.MAX
+        elif self.fan_boost:
+            self.fan_boost = False
         if want in (fanmod.LOW, fanmod.MEDIUM):
             hot = self._overheat()
             if hot:
@@ -566,6 +880,11 @@ class Engine:
         with self.lock:
             self.oc_level = max(0, min(int(level), 4))
             self.store.settings.oc_level = min(self.oc_level, 3)
+            if self.store.settings.smart:         # запоминаем уровень для запущенной игры; ручной выбор главнее
+                for g in self._smart_games():
+                    g.oc_level = min(self.oc_level, 3)
+                    if self.oc_level > g.oc_ceiling:
+                        g.oc_ceiling = self.oc_level
             self.store.save()
             self.oc_error = ""
             self._oc_fail_at = None
@@ -589,7 +908,11 @@ class Engine:
                 "oc": {"want": self.want_oc(), "applied": self.oc_applied, "offset": self.oc_offset,
                        "error": self.oc_error, "actual": self.oc_actual, "vendor": getattr(self.oc, "vendor", ""),
                        "name": getattr(self.oc, "name", ""), "available": bool(getattr(self.oc, "available", False)),
-                       "level": self.oc_level},
+                       "level": (self.want_oc() if (s.smart and s.mode == "auto") else self.oc_level)},
+                "smart": {"on": s.smart, "battery_low": self.bat_low, "clock_cap": self.clock_cap,
+                          "fan_boost": self.fan_boost,
+                          "game_ids": [t.game_id for t in self.tracked.values() if t.game_id],
+                          "light_pid": next((t.pid for t in self.tracked.values() if t.profile == "light"), None)},
                 "fan": {"available": self.fan.available, "name": self.fan.name, "levels": list(self.fan.levels),
                         "level": self.fan_level, "applied": self.fan_applied, "error": self.fan_error,
                         "note": self.fan_note, "hint": self.fan.hint, "rpm": self.fan.rpm() if self.fan.available else []},

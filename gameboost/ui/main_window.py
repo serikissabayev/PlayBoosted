@@ -351,7 +351,16 @@ class MainWindow(QMainWindow):
             self._admin_asked = True
             self._offer_admin()
         for ev in self.ctl.engine.pop_unknown():
-            self._ask_unknown(ev)
+            if ev.get("auto") and self.store.settings.smart:
+                self._auto_add(ev)
+            else:
+                self._ask_unknown(ev)
+        eng = self.ctl.engine
+        eng.fps_source = lambda: (self._fps.current() if self._fps is not None else None)
+        while eng.smart_notes:
+            self._smart_note(eng.smart_notes.popleft())
+        from .. import smart as smartmod
+        eng.refresh_hz = smartmod.refresh_rate()
 
     def _hotkey_fired(self, name: str):
         if name == "overlay":
@@ -470,14 +479,21 @@ class MainWindow(QMainWindow):
         if d.get("ts") and d["ts"] != getattr(self, "_energy_ts", None):
             self._energy_ts = d["ts"]
             self.ctl.energy.add_sample(d)
+        sm = snap.get("smart") or {}
+        cap_pid = sm.get("light_pid") if sm.get("clock_cap") else None
         if not show:
             if self._overlay is not None:
                 self._overlay.hide()
-            if self._fps is not None:
+            if cap_pid and sys.platform == "win32":     # лёгкая игра с ограничением частоты: кадры нужны и без оверлея
+                if self._fps is None:
+                    self._fps = fpsmod.FpsMeter()
+                self._fps.start(cap_pid)
+            elif self._fps is not None:
                 self._fps.stop()
             return
         if self._overlay is None:
             self._overlay = OverlayWindow()
+        if self._fps is None:
             self._fps = fpsmod.FpsMeter()
         if snap["tracked"]:
             self._fps.start(snap["tracked"][0]["pid"])
@@ -502,18 +518,74 @@ class MainWindow(QMainWindow):
             self.toast(tr("Без прав администратора разгон и кулер не работают"))
 
     # ------------------------------------------------------------ уведомления и вопросы
-    def toast(self, text: str):
+    def toast(self, text: str, action: str = "", on_action=None):
+        """Короткая надпись внизу окна. Если передано действие — с одной кнопкой и подольше."""
+        from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton
         if self._toast_label is None:
-            self._toast_label = QLabel(self)
-            self._toast_label.setObjectName("badge")
-            self._toast_label.setStyleSheet("QLabel{padding:10px 18px;border-radius:14px;font-size:13px;}")
+            box = QFrame(self)
+            box.setObjectName("toast")
+            lay = QHBoxLayout(box)
+            lay.setContentsMargins(18, 8, 10, 8)
+            lay.setSpacing(12)
+            box.text = QLabel(box)
+            box.btn = QPushButton(box)
+            box.btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            lay.addWidget(box.text)
+            lay.addWidget(box.btn)
+            box.timer = QTimer(box)
+            box.timer.setSingleShot(True)
+            box.timer.timeout.connect(box.hide)
+            box.action = None
+
+            def clicked(*_):                     # Qt передаёт сюда «нажата ли»: игнорируем
+                act, box.action = box.action, None
+                box.hide()
+                if act is not None:
+                    act()
+            box.btn.clicked.connect(clicked)
+            self._toast_label = box
         t = self._toast_label
-        t.setText(text)
+        dark = self.store.settings.theme == "dark"
+        bg, fg, br = ("#2b2b30", "#f1f5f9", "#4b5060") if dark else ("#ffffff", "#0f172a", "#cbd5e1")
+        t.setStyleSheet(f"QFrame#toast{{background:{bg};border:1px solid {br};border-radius:14px;}}"
+                        f"QFrame#toast QLabel{{background:transparent;color:{fg};font-size:13px;}}")
+        t.text.setText(text)
+        t.action = on_action if (action and on_action) else None    # одна постоянная связь кнопки, без переподключений
+        t.btn.setVisible(t.action is not None)
+        if t.action is not None:
+            t.btn.setText(action)
         t.adjustSize()
-        t.move((self.width() - t.width()) // 2, self.height() - t.height() - 24)
+        t.move(max(8, (self.width() - t.width()) // 2), self.height() - t.height() - 24)
         t.show()
         t.raise_()
-        QTimer.singleShot(4500, t.hide)
+        t.timer.start(9000 if action else 4500)
+
+    def _auto_add(self, ev: dict):
+        """Умный режим: пойманная по нагрузке игра сразу попадает в список, без вопроса."""
+        g = self.ctl.add_running(ev["proc"], ev.get("exe") or "", ev["name"])
+        self.ctl.engine._log(tr("Добавлено в список игр: {name}", name=ev["name"]))
+        self.toast(tr("Добавлено в список игр: {name}", name=ev["name"]), tr("Это не игра"),
+                   lambda: (self.ctl.ignore_process(ev["proc"]),
+                            self.toast(tr("{name} добавлен в исключения", name=ev["proc"]))))
+        if self.tray and not self.isVisible():
+            self.tray.showMessage("PlayBoosted", tr("Добавлено в список игр: {name}", name=ev["name"]),
+                                  QSystemTrayIcon.MessageIcon.Information, 4000)
+        return g
+
+    def _smart_note(self, note: dict):
+        """Решение умного режима: короткая надпись; у решений про игру — кнопка «Не трогай эту игру»."""
+        gid = note.get("game_id") or ""
+        if note.get("action") == "leave" and gid:
+            def leave(gid=gid):
+                name = self.ctl.engine.leave_game_alone(gid)
+                self.ctl.games_changed.emit()
+                if name:
+                    self.toast(tr("{name}: больше не трогаю", name=name))
+            self.toast(note["text"], tr("Не трогай эту игру"), leave)
+        else:
+            self.toast(note["text"])
+        if self.tray and not self.isVisible():
+            self.tray.showMessage("PlayBoosted", note["text"], QSystemTrayIcon.MessageIcon.Information, 4000)
 
     def _ask_unknown(self, ev: dict):
         if self._asking:

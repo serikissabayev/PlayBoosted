@@ -130,6 +130,7 @@ def test_knob_turn_switches_to_game_without_dialogs(tmp_path, monkeypatch):
     from gameboost.ui import pick_dialog as dlg
     import tests.ui_demo as demo
     app_, win, ctl, procs, eng = demo.build(str(tmp_path))
+    eng.set_smart(False)                               # выключенный умный режим = прежнее поведение
     eng.oc = FakeOC()
     asked = []
     monkeypatch.setattr(dlg, "confirm", lambda *a, **k: asked.append(a[1]) or False)

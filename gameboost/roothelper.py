@@ -68,6 +68,12 @@ def fan_enable() -> str:
     return out if rc == 0 and out in ("ok", "reboot") else "failed"
 
 
+def clock_cap(pct: int) -> bool:
+    """Ограничение частоты видеокарты для лёгких игр: 0 = снять, 40..99 = процент от максимальной."""
+    rc, out = call("clock", str(int(pct)))
+    return rc == 0 and out == "ok"
+
+
 def cpu_max(pct: int) -> bool:
     rc, out = call("cpu-max", str(int(pct)))
     return rc == 0 and out.startswith("ok")
@@ -110,6 +116,17 @@ def main(argv: list[str]) -> int:
             return 0
         code = backend.apply(val)
         print(code if code in ("ok", "unsupported") else "failed")
+        return 0
+    if cmd == "clock":
+        if not (val == 0 or 40 <= val <= 99):
+            return 2
+        from . import gpuoc
+        try:
+            dev = gpuoc.NvmlOC(gpuoc._load_nvml())
+        except Exception:  # noqa: BLE001
+            print("unsupported")
+            return 0
+        print("ok" if dev.set_clock_cap(val) else "failed")
         return 0
     if cmd == "fan-enable":
         if val != 1:

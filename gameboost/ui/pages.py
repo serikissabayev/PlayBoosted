@@ -233,9 +233,13 @@ class HomePage(QWidget):
                    "и сильный нагрев. Если что-то пойдёт не так, просто поверните ручку обратно. Включить?"),
                 tr("Включить Critical"), tr("Отмена")):
             return
-        if level > 0 and not self._oc_snap.get("game", False):
+        smart_game = self._oc_snap.get("smart_auto_game", False)
+        if level > 0 and not self._oc_snap.get("game", False) and not smart_game:
             self.mode_chosen.emit("game")
             self.notice.emit(tr("Включён режим «Игра»: разгон работает в нём"))
+        elif smart_game:
+            self.notice.emit(tr("Запомнил разгон для этой игры: дальше он будет включаться сам") if level
+                             else tr("Для этой игры разгон больше не включается"))
         self.oc_changed.emit(level)
 
     def _knob_locked(self):
@@ -285,7 +289,9 @@ class HomePage(QWidget):
         oc = snap["oc"]
         game = snap["setting"] == "game"
         self.knob.set_active(bool(oc["available"]))
-        self._oc_snap = {"game": game, "available": oc["available"]}
+        sm = snap.get("smart") or {}
+        self._oc_snap = {"game": game, "available": oc["available"],
+                         "smart_auto_game": bool(sm.get("on")) and snap["setting"] == "auto" and bool(sm.get("game_ids"))}
         self.knob.set_level(oc["level"])
         name = self.OC_NAMES[oc["level"]]
         pct = {1: 3, 2: 5, 3: 7, 4: 10}.get(oc["level"], 0)
@@ -347,6 +353,8 @@ class HomePage(QWidget):
             txt = tr("Кулер: этот компьютер не даёт менять обороты")
         elif f.get("error"):
             txt = tr("Кулер: не получилось, пробую ещё раз")
+        elif (snap.get("smart") or {}).get("fan_boost"):
+            txt = tr("Кулер: Максимум (в игре жарко, вернётся в «Авто» сам)") + rpm_txt
         elif lvl == 0 and f.get("note") == "hot":
             txt = tr("Кулер: Авто (включилось само, было жарко)") + rpm_txt
         elif lvl == 0:
@@ -818,6 +826,13 @@ class SettingsPage(QWidget):
                          tr("Создаёт пользовательский таймер systemd, который раз в 5 минут запускает программу, если она не работает"))
         self.c_wd.setChecked(s.watchdog)
         self.c_wd.toggled.connect(self._watchdog)
+        self.c_smart = _tip(QCheckBox(tr("Умный режим: программа сама решает, что включать")),
+                            tr("Сама добавляет новые игры, запоминает разгон для каждой игры и снижает его при нагреве "
+                               "или сбое драйвера, делает лёгкие игры тише, бережёт батарею, включает кулер на максимум "
+                               "в жару. Если выключить, программа работает по-старому: только то, что вы выбрали сами"))
+        self.c_smart.setChecked(s.smart)
+        self.c_smart.toggled.connect(lambda on: self.ctl.engine.set_smart(on))
+        sys_box.layout().addWidget(self.c_smart)
         sys_box.layout().addWidget(self.c_auto)
         sys_box.layout().addWidget(self.c_wd)
         sys_box.layout().addWidget(_tip(self._check(s, "restore_on_exit",
