@@ -228,6 +228,32 @@ class NvmlFans(Backend):
         return FAILED
 
 
+class AmdAdlFan(Backend):
+    """Windows, Radeon Polaris/Vega: кулер через драйвер (ADL OverdriveN), как в Wattman."""
+    kind = "amd"
+
+    def __init__(self, dev):
+        self.dev = dev
+        self.name = dev.name
+
+    @staticmethod
+    def detect():
+        try:
+            from . import amd
+            a = amd.adl()
+            if a is not None and a.odn and a.caps.fanSpeed.iMax > a.caps.fanSpeed.iMin > -1:
+                return AmdAdlFan(a)
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def apply(self, level: int) -> str:
+        return self.dev.fan_set(None if level == AUTO else DUTY[level])
+
+    def rpm(self) -> list[int]:
+        return self.dev.fan_rpm()
+
+
 def _fan_inputs(hw: str) -> list[int]:
     out = []
     for f in sorted(glob.glob(f"{hw}/fan*_input")):
@@ -258,12 +284,19 @@ def detect(hwmon: str = HWMON, proc: str = THINKPAD_PROC, nvml=True, state_file:
                 if os.path.exists(f"{hw}/pwm{n}"):
                     channels.append((hw, n))
                     chips.append(chip)
+        gpu = [(c, ch) for c, ch in zip(channels, chips) if ch in ("amdgpu", "radeon", "nouveau")]
+        if gpu:                                     # ПК с Radeon: крутим вентиляторы видеокарты, а не процессора
+            channels, chips = [c for c, _ in gpu], [ch for _, ch in gpu]
         if channels:
             return HwmonPwm(channels, chips, state_file), ""
     if nvml:
         nv = NvmlFans.detect(None if nvml is True else nvml)
         if nv is not None:
             return nv, ""
+    if sys.platform == "win32":
+        a = AmdAdlFan.detect()
+        if a is not None:
+            return a, ""
     return None, hint
 
 

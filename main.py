@@ -97,6 +97,11 @@ def selftest(args) -> int:
     from gameboost.gpuoc import create_oc
     oc = create_oc()
     print("Разгон GPU:", type(oc).__name__, "|", oc.diagnostics() if hasattr(oc, "diagnostics") else (oc.vendor or "нет карты"))
+    from gameboost import amd
+    if sys.platform == "win32" and amd.adl() is not None:
+        print("Radeon (ADL):", amd.adl().diagnostics())
+    elif amd.linux_card() is not None:
+        print("Radeon (amdgpu):", amd.linux_card().diagnostics())
     from gameboost import session as sessmod
     sw = sessmod.SessionWatch()
     print("Сессия:", sessmod.own_session_id(), "| пользователь:", sessmod.user_tag(),

@@ -57,6 +57,7 @@ class HomePage(QWidget):
     fan_changed = Signal(int)
     notice = Signal(str)                        # короткое пояснение внизу окна (вместо диалогов)
     fan_enable_requested = Signal()             # ThinkPad: включить управление кулером одним нажатием
+    oc_enable_requested = Signal()              # Radeon на Linux: включить разгон в системе одним нажатием
     overlay_toggled = Signal(bool)
     diagnostics_requested = Signal()
 
@@ -243,6 +244,9 @@ class HomePage(QWidget):
         self.oc_changed.emit(level)
 
     def _knob_locked(self):
+        if self._oc_snap.get("hint") in ("amd_od", "amd_od_reboot"):
+            self.oc_enable_requested.emit()          # Radeon на Linux: включить разгон в системе
+            return
         if not self._oc_snap.get("available", False):
             self.notice.emit(tr("Эта видеокарта не поддерживает разгон"))
 
@@ -290,15 +294,19 @@ class HomePage(QWidget):
         game = snap["setting"] == "game"
         self.knob.set_active(bool(oc["available"]))
         sm = snap.get("smart") or {}
-        self._oc_snap = {"game": game, "available": oc["available"],
+        self._oc_snap = {"game": game, "available": oc["available"], "hint": oc.get("hint", ""),
                          "smart_auto_game": bool(sm.get("on")) and snap["setting"] == "auto" and bool(sm.get("game_ids"))}
         self.knob.set_level(oc["level"])
         name = self.OC_NAMES[oc["level"]]
         pct = {1: 3, 2: 5, 3: 7, 4: 10}.get(oc["level"], 0)
-        if not oc["available"]:
+        if not oc["available"] and oc.get("hint") == "amd_od":
+            txt = tr("Разгон: нажмите на ручку, чтобы включить")
+        elif not oc["available"] and oc.get("hint") == "amd_od_reboot":
+            txt = tr("Разгон заработает после перезагрузки компьютера")
+        elif not oc["available"]:
             txt = tr("Разгон GPU недоступен для этой видеокарты")
             if oc["vendor"] == "AMD":
-                txt = tr("AMD Radeon найдена, разгон для неё пока не включён")
+                txt = tr("Разгон для этой Radeon пока не поддерживается")
         elif oc["error"] == "stuck":
             txt = tr("Снимаю разгон, пробую ещё раз…")
         elif oc["error"] == "admin":

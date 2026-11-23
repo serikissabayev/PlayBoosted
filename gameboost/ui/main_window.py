@@ -32,6 +32,7 @@ def _is_native_exe(path: str) -> bool:
 
 class MainWindow(QMainWindow):
     _fan_enable_done = Signal(str)          # результат включения управления кулером (из фонового потока)
+    _oc_enable_done = Signal(str)           # результат включения разгона Radeon на Linux
     def __init__(self, ctl, power):
         super().__init__()
         self.ctl = ctl
@@ -182,6 +183,8 @@ class MainWindow(QMainWindow):
         self.home.fan_changed.connect(self._fan_requested)
         self.home.notice.connect(self.toast)
         self.home.fan_enable_requested.connect(self._enable_fan_control)
+        self.home.oc_enable_requested.connect(self._enable_amd_overdrive)
+        self._oc_enable_done.connect(self._amd_overdrive_finished)
         self._fan_enable_done.connect(self._fan_enable_finished)
         self.home.overlay_cb.blockSignals(True)
         self.home.overlay_cb.setChecked(self.store.settings.overlay)
@@ -426,6 +429,33 @@ class MainWindow(QMainWindow):
         self.toast(tr("Включаю управление кулером…"))
         import threading
         threading.Thread(target=lambda: self._fan_enable_done.emit(roothelper.fan_enable()), daemon=True).start()
+
+    def _enable_amd_overdrive(self):
+        """Radeon на Linux: помощник включает разгон в системе (параметр драйвера). Нужна перезагрузка."""
+        from .. import roothelper
+        if getattr(self, "_oc_enabling", False):
+            return
+        if not roothelper.available():
+            self.toast(tr("Без пакета .deb это делается вручную: см. README_LINUX.md, раздел «Radeon»"))
+            return
+        self._oc_enabling = True
+        self.toast(tr("Включаю разгон Radeon в системе, это займёт до минуты…"))
+        import threading
+        threading.Thread(target=lambda: self._oc_enable_done.emit(roothelper.amd_overdrive_enable()),
+                         daemon=True).start()
+
+    def _amd_overdrive_finished(self, code: str):
+        self._oc_enabling = False
+        if code in ("reboot", "ok"):
+            from .. import gpuoc
+            self.ctl.engine.oc = gpuoc.create_oc()
+            self.toast(tr("Готово. Разгон заработает после перезагрузки компьютера") if code == "reboot"
+                       else tr("Готово: разгон включён"))
+        elif code == "admin":
+            self.toast(tr("Система не дала разрешения"))
+        else:
+            self.toast(tr("Не получилось включить разгон Radeon"))
+        self.refresh()
 
     def _fan_enable_finished(self, code: str):
         from .. import fan as fanmod

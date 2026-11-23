@@ -57,6 +57,10 @@ if [ "$1" = "purge" ] || [ "$1" = "remove" ]; then
   update-desktop-database -q /usr/share/applications 2>/dev/null || true
   # ThinkPad: parameter written when the user enabled fan control from the app
   rm -f /etc/modprobe.d/playboosted-thinkpad.conf
+  if [ -f /etc/modprobe.d/playboosted-amdgpu.conf ]; then
+    rm -f /etc/modprobe.d/playboosted-amdgpu.conf
+    update-initramfs -u >/dev/null 2>&1 || true
+  fi
 fi
 exit 0
 POSTRM

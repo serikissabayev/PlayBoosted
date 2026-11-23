@@ -908,6 +908,7 @@ class Engine:
                 "oc": {"want": self.want_oc(), "applied": self.oc_applied, "offset": self.oc_offset,
                        "error": self.oc_error, "actual": self.oc_actual, "vendor": getattr(self.oc, "vendor", ""),
                        "name": getattr(self.oc, "name", ""), "available": bool(getattr(self.oc, "available", False)),
+                       "hint": getattr(self.oc, "hint", "") or "",
                        "level": (self.want_oc() if (s.smart and s.mode == "auto") else self.oc_level)},
                 "smart": {"on": s.smart, "battery_low": self.bat_low, "clock_cap": self.clock_cap,
                           "fan_boost": self.fan_boost,

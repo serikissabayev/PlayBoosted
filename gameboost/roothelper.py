@@ -25,10 +25,10 @@ def available() -> bool:
     return os.path.exists(HELPER) and os.path.exists(POLICY) and bool(shutil.which("pkexec"))
 
 
-def call(*args: str) -> tuple[int, str]:
+def call(*args: str, timeout: float = TIMEOUT_S) -> tuple[int, str]:
     """Запуск помощника. Возвращает (код выхода, первая строка вывода). 126/127 = polkit отказал."""
     try:
-        r = subprocess.run(["pkexec", HELPER, *args], capture_output=True, text=True, timeout=TIMEOUT_S,
+        r = subprocess.run(["pkexec", HELPER, *args], capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return 126, ""
@@ -74,6 +74,14 @@ def clock_cap(pct: int) -> bool:
     return rc == 0 and out == "ok"
 
 
+def amd_overdrive_enable() -> str:
+    """Radeon на Linux: включить разгон в системе. "reboot" | "ok" | "admin" | "failed". Долго: пересобирается initramfs."""
+    rc, out = call("amd-od-enable", "1", timeout=200)
+    if rc in (126, 127):
+        return "admin"
+    return out if rc == 0 and out in ("ok", "reboot") else "failed"
+
+
 def cpu_max(pct: int) -> bool:
     rc, out = call("cpu-max", str(int(pct)))
     return rc == 0 and out.startswith("ok")
@@ -93,9 +101,12 @@ def main(argv: list[str]) -> int:
             return 2
         from . import gpuoc
         try:
-            dev = gpuoc.NvmlOC(gpuoc._load_nvml())
+            dev = gpuoc.root_device()
         except Exception:  # noqa: BLE001
             print("unsupported 0")
+            return 0
+        if not hasattr(dev, "apply"):
+            print("locked 0")
             return 0
         if val == 0:
             dev._dirty = True                        # требуем настоящий успешный сброс, а не «и так ноль»
@@ -122,11 +133,17 @@ def main(argv: list[str]) -> int:
             return 2
         from . import gpuoc
         try:
-            dev = gpuoc.NvmlOC(gpuoc._load_nvml())
+            dev = gpuoc.root_device()
         except Exception:  # noqa: BLE001
             print("unsupported")
             return 0
         print("ok" if dev.set_clock_cap(val) else "failed")
+        return 0
+    if cmd == "amd-od-enable":
+        if val != 1:
+            return 2
+        from . import amd
+        print(amd.enable_overdrive())
         return 0
     if cmd == "fan-enable":
         if val != 1:

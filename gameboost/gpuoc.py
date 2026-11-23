@@ -1,13 +1,14 @@
 """Разгон видеокарты по уровням: Low 3%, Medium 5%, High 7%, Critical 10% от максимальной частоты ядра.
 
 NVIDIA: через NVML (nvml.dll входит в драйвер), смещение частоты ядра GPC. Нужны права администратора.
-AMD: определяется, но разгон пока не включён (нужен ADLX/Overdrive8, проверять надо на живой карте Radeon).
+AMD: Polaris/Vega на Windows через ADL OverdriveN, любая Radeon на Linux через amdgpu (модуль amd.py).
 Любое смещение сбрасывается при выходе из программы, при выходе из режима «Игра» и при запуске программы.
 """
 from __future__ import annotations
 
 import atexit
 import logging
+import os
 import sys
 
 log = logging.getLogger("gameboost.oc")
@@ -38,11 +39,17 @@ class NullOC:
     name = ""
     available = False
 
-    def __init__(self, reason: str = UNSUPPORTED, vendor: str = "", name: str = ""):
+    def __init__(self, reason: str = UNSUPPORTED, vendor: str = "", name: str = "", hint: str = "", diag: str = ""):
         self.reason = reason
         self.vendor = vendor
         self.name = name
+        self.hint = hint            # amd_od: на Linux разгон Radeon выключен в системе, включается одним нажатием
+        self._diag = diag
         self.offset = 0
+
+    def diagnostics(self) -> str:
+        return self._diag or (f"{self.vendor} {self.name}: разгон недоступен ({self.reason})" if self.vendor
+                              else "нет поддерживаемой видеокарты")
 
     def apply(self, percent: float) -> tuple[str, int]:
         return self.reason, 0
@@ -312,6 +319,34 @@ class HelperOC:
         return ok
 
 
+class AmdOC:
+    """Radeon: та же оболочка, что у NVIDIA, вокруг amd.AmdSysfs (Linux, от root) или amd.AdlOdn (Windows)."""
+    available = True
+    vendor = "AMD"
+
+    def __init__(self, dev):
+        self.dev = dev
+        self.name = dev.name
+        self.offset = 0
+        self._dirty = False
+
+    def __getattr__(self, name):
+        return getattr(self.dev, name)
+
+    def apply(self, percent: float) -> tuple[str, int]:
+        self._dirty = True
+        code, off = self.dev.apply(percent)
+        if code == OK:
+            self.offset = off
+        return code, off
+
+    def reset(self) -> bool:
+        ok = self.dev.reset()
+        if ok:
+            self.offset, self._dirty = 0, False
+        return ok
+
+
 def _helper_clock_cap(pct: int) -> bool:
     from . import roothelper
     return roothelper.clock_cap(pct)
@@ -363,7 +398,57 @@ def create_oc():
         return oc
     except Exception as e:  # noqa: BLE001
         log.info("NVML недоступен: %s", e)
+    amd_oc = _create_amd()
+    if amd_oc is not None:
+        return amd_oc
     amd = _amd_name()
     if amd:
         return NullOC(UNSUPPORTED, "AMD", amd)
     return NullOC(UNSUPPORTED)
+
+
+def _create_amd():
+    """Radeon: Linux — amdgpu (через помощника, если мы не root), Windows — ADL OverdriveN."""
+    from . import amd
+    if sys.platform.startswith("linux"):
+        card = amd.linux_card()
+        if card is None:
+            return None
+        if not card.od_enabled():
+            hint = "amd_od_reboot" if os.path.exists(amd.AMD_CONF) else "amd_od"
+            return NullOC(LOCKED, "AMD", card.name, hint, card.diagnostics())
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            from . import roothelper
+            if roothelper.available():
+                oc = HelperOC(card)
+                atexit.register(lambda: oc.reset() if oc._dirty else None)
+                return oc
+            return NullOC(NO_ADMIN, "AMD", card.name, "", card.diagnostics())
+        oc = AmdOC(card)
+        atexit.register(lambda: oc.reset() if oc._dirty else None)
+        return oc
+    if sys.platform == "win32":
+        a = amd.adl()
+        if a is None:
+            return None
+        if not a.odn:
+            return NullOC(UNSUPPORTED, "AMD", a.name, "", a.diagnostics())
+        oc = AmdOC(a)
+        atexit.register(lambda: oc.reset() if oc._dirty else None)
+        return oc
+    return None
+
+
+def root_device():
+    """Для помощника (root): NVIDIA через NVML, иначе Radeon через amdgpu."""
+    try:
+        return NvmlOC(_load_nvml())
+    except Exception:  # noqa: BLE001
+        pass
+    from . import amd
+    card = amd.linux_card()
+    if card is not None and card.od_enabled():
+        return AmdOC(card)
+    if card is not None:
+        return card                                  # лимит мощности работает и без overdrive
+    raise RuntimeError("нет поддерживаемой видеокарты")
