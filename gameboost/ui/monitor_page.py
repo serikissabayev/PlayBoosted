@@ -53,42 +53,47 @@ def render(d: dict, hist: dict) -> str:
 
     g = d.get("gpu")
     rows = []
-    rows.append(f"<b>GPU</b>  {g['name'] if g else tr('NVIDIA не найдена (нужен nvidia-smi)')}")
-    if g:
-        rows.append(line(tr("Темп."), col(g["temp"], f"{fmt(g['temp'], ' °C'):>8}", 70, 83),
-                         col(g["temp"], bar(g["temp"], 100), 70, 83)))
-        rows.append(line(tr("Загрузка"), col(g["util"], f"{fmt(g['util'], ' %'):>8}", 80, 98),
-                         col(g["util"], bar(g["util"]), 80, 98)))
-        rows.append(line(tr("Частота"), f"{fmt(g['clock'], ' MHz'):>8}",
-                         bar(g["clock"], g["clock_max"] or g["clock"] or 1)))
-        rows.append(line(tr("Мощность"), f"{fmt(g['power'], ' W', 1):>8}",
-                         bar(g["power"], g["power_limit"] or g["power"] or 1) +
-                         (f" / {g['power_limit']:.0f} W" if g["power_limit"] else "")))
-        if g["mem_total"]:
+    if g:                                   # видеокарта, которую программа реально нашла; без неё блока нет совсем
+        rows.append(f"<b>GPU</b>  {g.get('name') or ''}")
+        if g.get("temp") is not None:
+            rows.append(line(tr("Темп."), col(g["temp"], f"{fmt(g['temp'], ' °C'):>8}", 70, 83),
+                             col(g["temp"], bar(g["temp"], 100), 70, 83)))
+        if g.get("util") is not None:
+            rows.append(line(tr("Загрузка"), col(g["util"], f"{fmt(g['util'], ' %'):>8}", 80, 98),
+                             col(g["util"], bar(g["util"]), 80, 98)))
+        if g.get("clock") is not None:
+            rows.append(line(tr("Частота"), f"{fmt(g['clock'], ' MHz'):>8}",
+                             bar(g["clock"], g.get("clock_max") or g["clock"] or 1)))
+        if g.get("power") is not None:
+            rows.append(line(tr("Мощность"), f"{fmt(g['power'], ' W', 1):>8}",
+                             bar(g["power"], g.get("power_limit") or g["power"] or 1) +
+                             (f" / {g['power_limit']:.0f} W" if g.get("power_limit") else "")))
+        if g.get("mem_used") is not None and g.get("mem_total"):
             rows.append(line(tr("Память"), f"{fmt(g['mem_used'], ' MB'):>8}", bar(g["mem_used"], g["mem_total"])))
-        rows.append(f"<span style='color:{DIM}'>{tr('история темп.'):<14}</span>{spark(list(hist['gpu_temp']), 30, 100)}")
-    rows.append("")
+        if any(v is not None for v in hist["gpu_temp"]):
+            rows.append(f"<span style='color:{DIM}'>{tr('история темп.'):<14}</span>{spark(list(hist['gpu_temp']), 30, 100)}")
+        rows.append("")
     rows.append("<b>CPU</b>")
     u = d.get("cpu_util")
     rows.append(line(tr("Загрузка"), col(u, f"{fmt(u, ' %'):>8}", 80, 97), col(u, bar(u), 80, 97)))
-    rows.append(line(tr("Частота"), f"{fmt(d.get('cpu_clock'), ' MHz'):>8}",
-                     bar(d.get("cpu_clock"), d.get("cpu_clock_max") or d.get("cpu_clock") or 1)))
-    rows.append(line(tr("Темп."), col(d.get("cpu_temp"), f"{fmt(d.get('cpu_temp'), ' °C'):>8}", 75, 90)))
-    rows.append(line(tr("Мощность"), f"{fmt(d.get('cpu_power'), ' W', 1):>8}"))
+    if d.get("cpu_clock") is not None:
+        rows.append(line(tr("Частота"), f"{fmt(d.get('cpu_clock'), ' MHz'):>8}",
+                         bar(d.get("cpu_clock"), d.get("cpu_clock_max") or d.get("cpu_clock") or 1)))
+    if d.get("cpu_temp") is not None:
+        rows.append(line(tr("Темп."), col(d.get("cpu_temp"), f"{fmt(d.get('cpu_temp'), ' °C'):>8}", 75, 90)))
+    if d.get("cpu_power") is not None:
+        rows.append(line(tr("Мощность"), f"{fmt(d.get('cpu_power'), ' W', 1):>8}"))
     rows.append(f"<span style='color:{DIM}'>{tr('история загр.'):<14}</span>{spark(list(hist['cpu_util']))}")
-    if d.get("cpu_temp") is None and d.get("cpu_power") is None:
-        rows.append(f"<span style='color:{DIM}'>{tr('Температура и ватты CPU видны, если запущен LibreHardwareMonitor')}</span>")
-    rows.append("")
-    rows.append(f"<b>{tr('БАТАРЕЯ')}</b>")
     bp = d.get("bat_percent")
-    if bp is None:
-        rows.append(f"<span style='color:{DIM}'>{tr('батареи нет')}</span>")
-    else:
+    if bp is not None:                      # нет батареи (настольный ПК) — раздела нет вовсе
+        rows.append("")
+        rows.append(f"<b>{tr('БАТАРЕЯ')}</b>")
         state = tr("от сети") if d.get("bat_plugged") else tr("от батареи")
         rows.append(line(tr("Заряд"), f"{fmt(bp, ' %'):>8}", bar(bp) + f"  {state}"))
         w = d.get("bat_watts")
-        what = tr("заряд") if d.get("bat_charging") else tr("разряд")
-        rows.append(line(tr("Ток"), f"{fmt(w, ' W', 1):>8}", f"<span style='color:{DIM}'>{what if w is not None else ''}</span>"))
+        if w is not None:
+            what = tr("заряд") if d.get("bat_charging") else tr("разряд")
+            rows.append(line(tr("Ток"), f"{fmt(w, ' W', 1):>8}", f"<span style='color:{DIM}'>{what}</span>"))
     return "<br>".join(rows).replace("  ", "&nbsp;&nbsp;")
 
 
@@ -102,7 +107,7 @@ class MonitorPage(QWidget):
         lay.addWidget(_label(tr("Живые показания железа. Обновляются раз в секунду, пока открыта эта вкладка."), "sub", True))
         screen = QFrame()
         screen.setObjectName("termScreen")
-        screen.setToolTip(tr("Температура, частоты и потребление GPU, CPU и батареи"))
+        screen.setToolTip(tr("Температура, частоты и потребление видеокарты, процессора и батареи"))
         sl = QVBoxLayout(screen)
         sl.setContentsMargins(20, 16, 20, 16)
         self.text = QLabel()

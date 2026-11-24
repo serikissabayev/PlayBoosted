@@ -655,7 +655,7 @@ class MainWindow(QMainWindow):
 
     def _diagnostics(self):
         text = self.power.diagnostics() or tr("нет данных")
-        self.ctl.engine._log(tr("Диагностика:\n{text}", text=text))
+        self.ctl.engine._log(tr("Диагностика:\n{info}", info=text))
         QMessageBox.information(self, tr("Диагностика питания"), text)
 
     # ------------------------------------------------------------ drag & drop

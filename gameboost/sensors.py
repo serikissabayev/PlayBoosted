@@ -1,5 +1,5 @@
-"""Датчики для вкладки «Монитор»: GPU (nvidia-smi), CPU (загрузка/частота), батарея, а также температура и ватты CPU
-через LibreHardwareMonitor (если он запущен). Всё необязательное: чего нет, того просто нет (None)."""
+"""Датчики для вкладки «Монитор»: видеокарта любой фирмы (gpuinfo.py), CPU (загрузка/частота), батарея, а также
+температура и ватты CPU, если система их отдаёт. Всё необязательное: чего нет, того просто нет (None)."""
 from __future__ import annotations
 
 import ctypes
@@ -172,9 +172,10 @@ class Sensors:
     """Фоновый сборщик. Включайте start() только пока вкладка видна, stop() когда её закрыли."""
     HISTORY = 60
 
-    def __init__(self, gpu_reader=read_gpu, extra_reader=read_extra, freq_reader=read_cpu_freq):
+    def __init__(self, gpu_reader=None, extra_reader=read_extra, freq_reader=read_cpu_freq):
         self._gpu_reader, self._extra_reader, self._freq_reader = gpu_reader, extra_reader, freq_reader
         self._smi = find_nvidia_smi()
+        self._gpu = None                 # общий источник для любой видеокарты (NVIDIA, Radeon, Intel)
         self.data: dict = {}
         self.hist = {k: deque(maxlen=self.HISTORY) for k in ("gpu_temp", "gpu_util", "cpu_util", "gpu_power")}
         self._stop = threading.Event()
@@ -201,7 +202,15 @@ class Sensors:
     def sample(self) -> dict:
         import psutil
         d: dict = {"ts": time.time()}
-        d["gpu"] = self._gpu_reader(self._smi) if self.gpu_enabled else None
+        if not self.gpu_enabled:
+            d["gpu"] = None
+        elif self._gpu_reader is not None:
+            d["gpu"] = self._gpu_reader(self._smi)
+        else:
+            if self._gpu is None:
+                from .gpuinfo import GpuReader
+                self._gpu = GpuReader(self._smi)
+            d["gpu"] = self._gpu.read()
         d["cpu_util"] = psutil.cpu_percent(interval=None)
         d["cpu_clock"], d["cpu_clock_max"] = self._freq_reader()
         if time.time() - self._extra_at > 3:

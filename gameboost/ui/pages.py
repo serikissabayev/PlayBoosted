@@ -160,8 +160,7 @@ class HomePage(QWidget):
                                   tr("Сколько игр в вашем списке. Для них игровой режим включается сразу при запуске"))
         self.m_gpu = self._mini(mini, tr("Загрузка GPU (3D)"),
                                 tr("Какие программы сейчас сильнее всего грузят 3D-движок видеокарты"))
-        self.m_gpu_src = self._mini(mini, tr("Источник данных GPU"),
-                                    tr("Откуда программа берёт данные о нагрузке видеокарты"))
+        self.m_gpu_src = self._mini(mini, tr("Видеокарта"), tr("Видеокарта, которую нашла программа"))
         lay.addLayout(mini)
 
         self.running = RunningPanel(ctl)
@@ -406,7 +405,11 @@ class HomePage(QWidget):
         self.m_games.setText(str(n_games))
         top = snap["top_gpu"]
         self.m_gpu.setText(", ".join(f"{n} {u:.0f}%" for n, _, u in top[:2]) if top else tr("простаивает"))
-        self.m_gpu_src.setText(snap["gpu_status"])
+        from .. import gpuinfo
+        self.m_gpu_src.setText(gpuinfo.label() or tr("не определена"))
+        self.m_gpu_src.setToolTip(tr("Видеокарта, которую нашла программа") + "\n" +
+                                  "\n".join(f"{g['vendor']} {g['name']}".strip() for g in gpuinfo.detect()) +
+                                  "\n" + tr("Нагрузку по программам считает: {src}", src=snap["gpu_status"]))
         self.warn.setText("" if snap["power_ok"] else tr("Не удаётся переключить питание. См. журнал"))
         self.running.refresh()
         lines = snap["log"]

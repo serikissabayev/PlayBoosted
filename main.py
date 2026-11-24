@@ -97,7 +97,9 @@ def selftest(args) -> int:
     from gameboost.gpuoc import create_oc
     oc = create_oc()
     print("Разгон GPU:", type(oc).__name__, "|", oc.diagnostics() if hasattr(oc, "diagnostics") else (oc.vendor or "нет карты"))
-    from gameboost import amd
+    from gameboost import amd, gpuinfo
+    print("Видеокарты:", "; ".join(f"{g['vendor']} {g['name']}" for g in gpuinfo.detect()) or "не найдены",
+          "| главная:", gpuinfo.label() or "-")
     if sys.platform == "win32" and amd.adl() is not None:
         print("Radeon (ADL):", amd.adl().diagnostics())
     elif amd.linux_card() is not None:
@@ -261,8 +263,13 @@ def _main() -> int:
     power = create_backend(args.dry_run)
     gpu = create_monitor()
     from gameboost.gpuoc import create_oc
-    from gameboost import fan as fanmod
-    engine = Engine(store, power, gpu, oc=create_oc(), fan=fanmod.create())
+    from gameboost import fan as fanmod, gpuinfo
+    oc = create_oc()
+    engine = Engine(store, power, gpu, oc=oc, fan=fanmod.create())
+    logging.getLogger("gameboost").info(
+        "Видеокарта: %s | все: %s | разгон: %s", gpuinfo.label() or "-",
+        "; ".join(f"{g['vendor']} {g['name']}" for g in gpuinfo.detect()) or "-",
+        oc.diagnostics() if hasattr(oc, "diagnostics") else type(oc).__name__)
     ctl = Controller(store, engine)
     win = MainWindow(ctl, power)
 

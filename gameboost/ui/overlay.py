@@ -2,8 +2,6 @@
 Видно над играми в оконном и безрамочном режиме (в «настоящем» полноэкранном Windows может его скрыть)."""
 from __future__ import annotations
 
-import sys
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
@@ -16,21 +14,25 @@ def format_lines(snap_oc: dict, data: dict, fps: float | None, fps_available: bo
     """Строки оверлея. data — выборка Sensors.sample()."""
     g = (data or {}).get("gpu") or {}
     out = []
-    if fps is not None:
+    if fps is not None:                     # показываем только то, что реально измеряется, без «нужен…»
         out.append(f"FPS  {fps:.0f}")
-    else:
-        out.append("FPS  —" if fps_available else (tr("FPS  — (нужен PresentMon)") if sys.platform == "win32" else "FPS  — (n/a)"))
+    elif fps_available:
+        out.append("FPS  —")
     core = g.get("clock")
-    out.append(tr("Ядро GPU") + "  " + (f"{core:.0f} МГц" if core else "—"))
+    if core:
+        out.append(tr("Ядро GPU") + f"  {core:.0f} МГц")
     mem = g.get("mem_clock")
-    out.append(tr("Память GPU") + "  " + (f"{mem:.0f} МГц" if mem else "—"))
+    if mem:
+        out.append(tr("Память GPU") + f"  {mem:.0f} МГц")
     t = g.get("temp")
-    out.append(tr("GPU t°") + "  " + (f"{t:.0f}°C" if t is not None else "—"))
+    if t is not None:
+        out.append(tr("GPU t°") + f"  {t:.0f}°C")
     ct = (data or {}).get("cpu_temp")
-    out.append(tr("CPU t°") + "  " + (f"{ct:.0f}°C" if ct is not None else "—"))
+    if ct is not None:
+        out.append(tr("CPU t°") + f"  {ct:.0f}°C")
     if snap_oc.get("applied"):
         out.append(tr("Разгон") + f"  +{snap_oc['offset']} МГц")
-    else:
+    elif snap_oc.get("available"):
         out.append(tr("Разгон") + "  " + tr("выкл"))
     if energy is not None:
         from ..energy import fmt_money

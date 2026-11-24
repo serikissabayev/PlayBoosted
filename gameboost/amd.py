@@ -558,6 +558,49 @@ class AdlOdn:
         f = self.fan_get(ODN_CURRENT)
         return [f.iCurrentFanSpeed] if f is not None and f.iCurrentFanSpeed > 0 else []
 
+    # ------------------------------------------------ показания для «Монитора»
+    def status(self) -> dict:
+        """Температура, загрузка, частота, мощность, видеопамять. Чего драйвер не дал — None."""
+        ct = self.ct
+
+        class Perf(ct.Structure):
+            _fields_ = [(n, ct.c_int) for n in (
+                "iCoreClock", "iMemoryClock", "iDCEFClock", "iGFXClock", "iUVDClock", "iVCEClock",
+                "iGPUActivityPercent", "iCurrentCorePerformanceLevel", "iCurrentMemoryPerformanceLevel",
+                "iCurrentDCEFPerformanceLevel", "iCurrentGFXPerformanceLevel", "iUVDPerformanceLevel",
+                "iVCEPerformanceLevel", "iCurrentBusSpeed", "iCurrentBusLanes", "iMaximumBusLanes", "iVDDC",
+                "iVDDCI")] + [("_pad", ct.c_int * 32)]
+
+        class Mem(ct.Structure):
+            _fields_ = [("iMemorySize", ct.c_longlong), ("strMemoryType", ct.c_char * 256),
+                        ("iMemoryBandwidth", ct.c_longlong)]
+        d = {"name": self.name, "temp": self.temperature(), "util": None, "clock": None,
+             "clock_max": self.max_clock_mhz() if self.odn else None, "power": self.power_w(), "power_limit": None,
+             "mem_used": None, "mem_total": None}
+        perf = Perf()
+        fn = getattr(self.dll, "ADL2_OverdriveN_PerformanceStatus_Get", None)
+        if fn is not None and self.odn and fn(self.ctx, self.index, ct.byref(perf)) == ADL_OK:
+            d["util"] = float(perf.iGPUActivityPercent)
+            d["clock"] = perf.iCoreClock / 100 if perf.iCoreClock else None
+            d["mem_clock"] = perf.iMemoryClock / 100 if perf.iMemoryClock else None
+        used = ct.c_int(0)
+        fn = getattr(self.dll, "ADL2_Adapter_VRAMUsage_Get", None)
+        if fn is not None and fn(self.ctx, self.index, ct.byref(used)) == ADL_OK and used.value > 0:
+            d["mem_used"] = float(used.value)
+        mem = Mem()
+        fn = getattr(self.dll, "ADL2_Adapter_MemoryInfo_Get", None)
+        if fn is not None and fn(self.ctx, self.index, ct.byref(mem)) == ADL_OK and mem.iMemorySize > 0:
+            d["mem_total"] = mem.iMemorySize / (1024 * 1024)
+        full = board_power(self.name)
+        if full and self.odn:
+            p = self.Power()
+            if self.dll.ADL2_OverdriveN_PowerLimit_Get(self.ctx, self.index, ct.byref(p)) == ADL_OK:
+                d["power_limit"] = full * (1 + p.iTDPLimit / 100)
+        for k in ("temp", "power"):
+            if d[k] is not None:
+                d[k] = float(d[k])
+        return d
+
     def diagnostics(self) -> str:
         if not self.odn:
             return f"{self.name}: Overdrive версии {self.od_version} — пока не поддерживается (нужен OverdriveN, версия 7)"

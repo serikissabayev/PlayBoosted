@@ -388,3 +388,24 @@ def test_theme_combo_follows_top_button(ui):
     assert combo.currentData() == ctl.store.settings.theme == other
     win.apply_theme(start)
     assert combo.currentData() == start
+
+
+def test_home_shows_detected_graphics_card(ui, monkeypatch):
+    app, win, ctl, procs, eng = ui
+    from gameboost import gpuinfo
+    monkeypatch.setattr(gpuinfo, "label", lambda: "AMD Radeon RX 580 Series")
+    monkeypatch.setattr(gpuinfo, "detect", lambda refresh=False: [{"name": "Radeon RX 580 Series", "vendor": "AMD",
+                                                                    "primary": True}])
+    win.refresh()
+    assert win.home.m_gpu_src.text() == "AMD Radeon RX 580 Series"
+    assert "NVIDIA" not in win.home.m_gpu_src.toolTip()
+
+
+def test_power_diagnostics_button_does_not_crash(ui, monkeypatch):
+    """Падало: tr() got multiple values for argument 'text'."""
+    app, win, ctl, procs, eng = ui
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: shown.append(a[2]))
+    win._diagnostics()
+    assert shown and any("Диагностика" in m or "Diagnostics" in m for m in eng.snapshot()["log"])
