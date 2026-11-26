@@ -97,6 +97,15 @@ def selftest(args) -> int:
     from gameboost.gpuoc import create_oc
     oc = create_oc()
     print("Разгон GPU:", type(oc).__name__, "|", oc.diagnostics() if hasattr(oc, "diagnostics") else (oc.vendor or "нет карты"))
+    if sys.platform == "win32":
+        from PySide6.QtWidgets import QApplication, QWidget
+        from gameboost.ui import topmost
+        _app = QApplication.instance() or QApplication([])
+        _w = QWidget()
+        _w.resize(50, 20)
+        _w.show()
+        print("Оверлей поверх всех:", topmost.prepare(_w), "| полноэкранная игра сейчас:", topmost.exclusive_fullscreen())
+        _w.close()
     from gameboost import amd, gpuinfo
     print("Видеокарты:", "; ".join(f"{g['vendor']} {g['name']}" for g in gpuinfo.detect()) or "не найдены",
           "| главная:", gpuinfo.label() or "-")

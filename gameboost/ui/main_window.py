@@ -534,6 +534,32 @@ class MainWindow(QMainWindow):
                                              energy=self.ctl.energy, tariff=s.tariff, currency=s.currency))
         if not self._overlay.isVisible():
             self._overlay.show()
+        self._fullscreen_hint(snap)
+
+    def _fullscreen_hint(self, snap: dict, probe=None):
+        """Игра в настоящем полноэкранном режиме: Windows не рисует поверх неё чужие окна, оверлея не видно.
+        Один раз на каждую игру подсказываем включить в игре «Окно без рамки»."""
+        if not snap.get("tracked"):
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_fs_at", 0.0) < 3:
+            return
+        self._fs_at = now
+        from . import topmost
+        if not (probe or topmost.exclusive_fullscreen)():
+            return
+        t = snap["tracked"][0]
+        key = (t.get("exe") or t.get("name") or "").lower()
+        noted = self.__dict__.setdefault("_fs_noted", set())
+        if key in noted:
+            return
+        noted.add(key)
+        text = tr("{name} в полноэкранном режиме: поверх него Windows не показывает оверлей. "
+                  "Включите в настройках игры «Окно без рамки»", name=t.get("label") or t.get("name") or "")
+        self.ctl.engine._log(text)
+        self.toast(text)
+        if self.tray:
+            self.tray.showMessage("PlayBoosted", text, QSystemTrayIcon.MessageIcon.Information, 8000)
 
     def _offer_admin(self):
         """Без наших вопросов: сразу просим права у системы. На Windows это один раз, дальше программа сама

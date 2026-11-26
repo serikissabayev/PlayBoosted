@@ -42,6 +42,11 @@ class OcBanner(QWidget):
         self._anim.setDuration(FADE_MS)
         self._anim.setEasingCurve(QEasingCurve.Type.InQuad)
         self._anim.finished.connect(self._faded)
+        from . import topmost
+        self._topmost = topmost
+        self._top_timer = QTimer(self)              # пока видно — держимся над игрой
+        self._top_timer.setInterval(300)
+        self._top_timer.timeout.connect(lambda: topmost.raise_top(self))
 
     def _fonts(self) -> tuple[QFont, QFont]:
         big = QFont(self.font())
@@ -74,6 +79,8 @@ class OcBanner(QWidget):
         self.raise_()
         self.update()
         self._hold.start(SHOW_MS)
+        self._topmost.prepare(self)
+        self._top_timer.start()
 
     def _fade(self) -> None:
         self._anim.setStartValue(1.0)
@@ -83,6 +90,7 @@ class OcBanner(QWidget):
     def _faded(self) -> None:
         if self.windowOpacity() <= 0.01:
             self.hide()
+            self._top_timer.stop()
 
     def paintEvent(self, ev):  # noqa: N802
         p = QPainter(self)

@@ -365,6 +365,7 @@ EN = {
     'не определена': 'not detected',
     'Нагрузку по программам считает: {src}': 'Per-program load source: {src}',
     'Температура, частоты и потребление видеокарты, процессора и батареи': 'Temperature, clocks and power of the graphics card, CPU and battery',
+    '{name} в полноэкранном режиме: поверх него Windows не показывает оверлей. Включите в настройках игры «Окно без рамки»': '{name} runs in exclusive fullscreen: Windows does not show the overlay on top of it. Switch the game to "Borderless window" in its settings',
     'РАЗГОН НЕДОСТУПЕН': 'OVERCLOCK UNAVAILABLE',
     'РАЗГОН НЕ ВКЛЮЧЁН': 'OVERCLOCK NOT APPLIED',
     'РАЗГОН ВЫКЛ': 'OVERCLOCK OFF',

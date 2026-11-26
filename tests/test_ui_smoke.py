@@ -409,3 +409,53 @@ def test_power_diagnostics_button_does_not_crash(ui, monkeypatch):
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: shown.append(a[2]))
     win._diagnostics()
     assert shown and any("Диагностика" in m or "Diagnostics" in m for m in eng.snapshot()["log"])
+
+
+def test_overlay_keeps_itself_on_top(ui, monkeypatch):
+    """Оверлей раз в секунду заново встаёт «поверх всех», пока виден; уведомление о разгоне — пока показано."""
+    app, win, ctl, procs, eng = ui
+    from gameboost.ui import topmost
+    from gameboost.ui.ocbanner import OcBanner
+    from gameboost.ui.overlay import OverlayWindow
+    calls = []
+    monkeypatch.setattr(topmost, "prepare", lambda w: calls.append(("prep", type(w).__name__)) or True)
+    o = OverlayWindow()
+    o.set_lines(["FPS  60"])
+    o.show()
+    app.processEvents()
+    assert ("prep", "OverlayWindow") in calls and o._top_timer.isActive() and o._top_timer.interval() == 1000
+    o.hide()
+    assert not o._top_timer.isActive()
+    b = OcBanner()
+    b.show_message("OVERCLOCK LOW +3%", "#10b981")
+    assert ("prep", "OcBanner") in calls and b._top_timer.isActive()
+    b._fade()
+    b._anim.setCurrentTime(b._anim.duration())
+    app.processEvents()
+    b._faded()
+    assert not b._top_timer.isActive()
+
+
+def test_fullscreen_hint_once_per_game(ui, monkeypatch):
+    app, win, ctl, procs, eng = ui
+    shown = []
+    monkeypatch.setattr(win, "toast", shown.append)
+    snap = {"tracked": [{"exe": r"C:\Games\WoT\WorldOfTanks.exe", "name": "WorldOfTanks.exe", "label": "World of Tanks"}]}
+    win._fs_at = 0.0
+    win._fullscreen_hint(snap, probe=lambda: True)
+    assert len(shown) == 1 and "World of Tanks" in shown[0]
+    win._fs_at = 0.0
+    win._fullscreen_hint(snap, probe=lambda: True)
+    assert len(shown) == 1                                   # одной игре — один раз
+    win._fs_at = 0.0
+    win._fullscreen_hint({"tracked": [{"exe": "x.exe", "name": "x.exe", "label": "X"}]}, probe=lambda: False)
+    assert len(shown) == 1                                   # в окне без рамки подсказки нет
+    win._fullscreen_hint({"tracked": []}, probe=lambda: True)
+    assert len(shown) == 1
+
+
+def test_topmost_is_noop_off_windows():
+    from gameboost.ui import topmost
+    from PySide6.QtWidgets import QWidget
+    w = QWidget()
+    assert topmost.prepare(w) is False and topmost.raise_top(w) is False and topmost.exclusive_fullscreen() is False

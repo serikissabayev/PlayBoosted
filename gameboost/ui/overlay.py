@@ -2,7 +2,7 @@
 Видно над играми в оконном и безрамочном режиме (в «настоящем» полноэкранном Windows может его скрыть)."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
@@ -72,6 +72,20 @@ class OverlayWindow(QWidget):
         self.label.setStyleSheet("color:#e8ffe8;background:transparent;")
         lay.addWidget(self.label)
         self._geom = None
+        from . import topmost
+        self._topmost = topmost
+        self._top_timer = QTimer(self)              # игры сами встают «поверх всех»: раз в секунду поднимаемся выше
+        self._top_timer.setInterval(1000)
+        self._top_timer.timeout.connect(lambda: topmost.raise_top(self))
+
+    def showEvent(self, e):                         # noqa: N802
+        super().showEvent(e)
+        self._topmost.prepare(self)
+        self._top_timer.start()
+
+    def hideEvent(self, e):                         # noqa: N802
+        self._top_timer.stop()
+        super().hideEvent(e)
 
     def _fit_screen(self):
         from PySide6.QtGui import QGuiApplication
