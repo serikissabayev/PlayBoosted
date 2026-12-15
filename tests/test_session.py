@@ -82,8 +82,8 @@ def test_locked_session_pauses_and_restores_normal_settings(tmp_path):
     e.tick()
     snap = e.snapshot()
     assert snap["paused"] is True and e.oc.cur == 0 and e.fan.cur == 0
-    assert e.applied is None and applied[-1] == e.profile_for("default").overlay
-    assert any("паузе" in m or "paused" in m for m in snap["log"])
+    assert e.applied is None and applied[-1] == e.profile_for("quiet").overlay      # заблокирован: тихо
+    assert any("тихий режим" in m or "quiet mode" in m for m in snap["log"])
     n = len(applied)
     e.set_oc_level(3)                                  # в заблокированной сессии ничего не применяем
     e.set_fan_level(1)
@@ -182,3 +182,37 @@ def test_admin_task_of_another_user_is_not_used(monkeypatch, tmp_path):
 def test_session_zero_detected(monkeypatch):
     monkeypatch.setattr(sessmod.sys, "platform", "linux")
     assert sessmod.own_session_id() is None
+
+
+def test_lock_is_quiet_other_user_is_default(tmp_path):
+    """Заблокировал экран — тихий режим. Потом вошёл другой пользователь — обычные настройки Windows."""
+    e, probe, clock, applied = _eng(tmp_path)
+    e.set_mode("game")
+    e.tick()
+    probe.state = (True, True)                        # Win+L
+    clock[0] += 1
+    e.tick()
+    assert applied[-1] == e.profile_for("quiet").overlay
+    n = len(applied)
+    clock[0] += 5
+    e.tick()
+    assert len(applied) == n                           # пока заблокирован — ничего не дёргаем повторно
+    probe.state = (False, False)                       # вошёл другой пользователь: наша сессия в фоне
+    clock[0] += 1
+    e.tick()
+    assert applied[-1] == e.profile_for("default").overlay
+    probe.state = (True, False)                        # вернулись
+    clock[0] += 1
+    e.tick()
+    clock[0] += Engine.RESUME_GRACE_SEC + 0.1
+    e.tick()
+    assert e.applied == "game" and not e.paused
+
+
+def test_other_user_directly_is_default(tmp_path):
+    e, probe, clock, applied = _eng(tmp_path)
+    e.tick()
+    probe.state = (False, False)
+    clock[0] += 1
+    e.tick()
+    assert e.paused and applied[-1] == e.profile_for("default").overlay

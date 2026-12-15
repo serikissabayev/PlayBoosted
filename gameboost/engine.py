@@ -114,6 +114,8 @@ class Engine:
         self.session = session if session is not None else SessionWatch()
         self.paused = False
         self._resume_at: float | None = None
+        self._pause_reason: str | None = None
+        self._paused_mode: str | None = None
 
     # ------------------------------------------------------------ журнал
     def _log(self, text: str) -> None:
@@ -207,11 +209,14 @@ class Engine:
         except Exception:  # noqa: BLE001
             active = True
         if not active:
-            if not self.paused:
-                self._pause(getattr(self.session, "reason", ""))
+            reason = getattr(self.session, "reason", "")
+            if not self.paused or reason != self._pause_reason:     # заблокировал -> вошёл другой: меняем режим паузы
+                self._pause(reason)
             return False
         if self.paused:
             self.paused = False
+            self._pause_reason = None
+            self._paused_mode = None
             self._resume_at = now + self.RESUME_GRACE_SEC
             self._log(tr("Сессия снова активна: PlayBoosted продолжает работу"))
         if self._resume_at is not None:
@@ -224,28 +229,35 @@ class Engine:
         return True
 
     def _pause(self, reason: str) -> None:
-        """Наша сессия заблокирована или неактивна: возвращаем компьютеру обычные настройки и замираем."""
+        """Наша сессия неактивна: снимаем разгон и прочее своё и замираем.
+        Экран просто заблокирован (никто другой не вошёл) — тихий режим, чтобы ноутбук не шумел, пока тебя нет.
+        Работает другой пользователь — обычные настройки Windows: ему наш урезанный процессор ни к чему."""
+        first = not self.paused
         self.paused = True
+        self._pause_reason = reason
         self._resume_at = None
-        if self.oc_applied or self.oc_stuck:
-            self._oc_off(log_it=False)
-        if self.fan.available and self.fan_applied != fanmod.AUTO:
-            if self.fan.apply(fanmod.AUTO) == fanmod.OK:
-                self.fan_applied = fanmod.AUTO
-                self.store.settings.fan_dirty = False
-                self.store.save()
-        if self.clock_cap or self.store.settings.clock_dirty:
-            if self._set_cap(0):
-                self.clock_cap = 0
-                self.store.settings.clock_dirty = False
-                self.store.save()
-        self.fan_boost = False
-        if self.applied is not None and self.applied != "default" and not session_ending():
-            self._apply("default")
-        self.applied = None
-        self._log(tr("Сессия заблокирована или неактивна: PlayBoosted на паузе, обычные настройки компьютера возвращены")
-                  if reason == "locked" else
-                  tr("Сейчас работает другой пользователь: PlayBoosted на паузе, обычные настройки компьютера возвращены"))
+        if first:
+            if self.oc_applied or self.oc_stuck:
+                self._oc_off(log_it=False)
+            if self.fan.available and self.fan_applied != fanmod.AUTO:
+                if self.fan.apply(fanmod.AUTO) == fanmod.OK:
+                    self.fan_applied = fanmod.AUTO
+                    self.store.settings.fan_dirty = False
+                    self.store.save()
+            if self.clock_cap or self.store.settings.clock_dirty:
+                if self._set_cap(0):
+                    self.clock_cap = 0
+                    self.store.settings.clock_dirty = False
+                    self.store.save()
+            self.fan_boost = False
+        mode = "quiet" if reason == "locked" else "default"
+        if mode != self._paused_mode:
+            if not session_ending():
+                self._apply(mode)
+            self._paused_mode = mode
+            self._log(tr("Экран заблокирован: PlayBoosted на паузе, включён тихий режим") if mode == "quiet" else
+                      tr("Сейчас работает другой пользователь: PlayBoosted на паузе, обычные настройки компьютера возвращены"))
+        self.applied = None                       # после возврата ставим свои настройки заново
 
     def tick(self) -> None:
         with self.lock:

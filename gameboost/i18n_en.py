@@ -328,7 +328,7 @@ EN = {
     'Система не дала разрешения': 'The system did not give permission',
     'Не получилось включить управление кулером': 'Could not enable fan control',
     'Сессия снова активна: PlayBoosted продолжает работу': 'Session is active again: PlayBoosted resumes',
-    'Сессия заблокирована или неактивна: PlayBoosted на паузе, обычные настройки компьютера возвращены': 'Session is locked or inactive: PlayBoosted is paused, normal computer settings restored',
+    'Экран заблокирован: PlayBoosted на паузе, включён тихий режим': 'Screen locked: PlayBoosted is paused, quiet mode is on',
     'Сейчас работает другой пользователь: PlayBoosted на паузе, обычные настройки компьютера возвращены': 'Another user is active now: PlayBoosted is paused, normal computer settings restored',
     'Видеокарта нагрелась до {t}°C: разгон снижен до {name} и запомнен для этой игры': 'GPU reached {t}°C: overclock lowered to {name} and remembered for this game',
     'Драйвер видеокарты дал сбой при разгоне: разгон снижен до {name} и запомнен для этой игры': 'The graphics driver crashed while overclocked: overclock lowered to {name} and remembered for this game',
