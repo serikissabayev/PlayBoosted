@@ -25,6 +25,7 @@ class Clock:
 @pytest.fixture
 def env(tmp_path):
     store = Store(tmp_path / "cfg")
+    store.settings.mode = "saver"
     store.settings.gpu_hold_sec = 8
     store.settings.release_delay_sec = 6
     store.settings.poll_interval = 2
@@ -61,10 +62,10 @@ def last_overlay(e):
     return e.power.history[-1].overlay
 
 
-def test_starts_quiet_with_cpu_30(env):
+def test_starts_in_chosen_mode_without_cpu_limit(env):
     step(env)
     p = env.power.history[-1]
-    assert p.overlay == OVERLAY_EFFICIENCY and p.cpu_ac == 30
+    assert p.overlay == OVERLAY_EFFICIENCY and p.cpu_ac == 100
 
 
 def test_known_game_switches_immediately_and_back_after_close(env):
@@ -173,22 +174,6 @@ def test_no_exe_access_matches_by_name(env):
     assert 10 in env.eng.tracked
 
 
-def test_manual_modes(env):
-    step(env)
-    env.eng.set_mode("game")
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
-    step(env, 10)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
-    env.eng.set_mode("quiet")
-    assert last_overlay(env) == OVERLAY_EFFICIENCY
-    add_game(env)
-    env.procs[10] = ProcInfo(10, "cool.exe", GAME_EXE, 500.0)
-    step(env, 3)
-    assert last_overlay(env) == OVERLAY_EFFICIENCY      # принудительно тихий сильнее игры
-    env.eng.set_mode("auto")
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
-
-
 def test_apply_failure_retries_and_recovers(env):
     add_game(env)
     env.power.fail = True
@@ -200,13 +185,6 @@ def test_apply_failure_retries_and_recovers(env):
     step(env, 6)
     assert last_overlay(env) == OVERLAY_PERFORMANCE
     assert env.eng.snapshot()["power_ok"] is True
-
-
-def test_external_change_is_reverted(env):
-    step(env)
-    env.power.history.append(env.eng.profile_for("default"))   # кто-то поставил Balanced
-    step(env, 20, dt=2)
-    assert last_overlay(env) == OVERLAY_EFFICIENCY
 
 
 def test_state_restored_after_restart(env):
@@ -248,78 +226,13 @@ def test_lister_error_does_not_crash(env):
     step(env, 3)
 
 
-def test_settings_cpu_limits_used(env):
-    env.store.settings.quiet_cpu_ac = 40
-    env.eng.reapply() if env.eng.applied else None
-    step(env)
-    assert env.power.history[-1].cpu_ac == 40
-
-
-# ---------------------------------------------------------------- лёгкие игры и кнопки «+»/«−»
-LIGHT_EXE = r"D:\Games\Mine\javaw.exe"
-
-
-def add_light(e):
-    e.store.add_game(Game(id=make_id(LIGHT_EXE), name="Minecraft", exes=[LIGHT_EXE], profile="light"))
-
-
-def test_light_game_uses_efficiency_overlay_but_full_cpu(env):
-    add_light(env)
-    env.procs[5] = ProcInfo(5, "javaw.exe", LIGHT_EXE, 100.0)
-    step(env, 2)
-    p = env.power.history[-1]
-    assert p.overlay == OVERLAY_EFFICIENCY and p.cpu_ac == 100 and p.cpu_dc == 100
-    assert env.eng.snapshot()["effective"] == "light"
-
-
-def test_full_game_wins_over_light(env):
-    add_light(env); add_game(env)
-    env.procs[5] = ProcInfo(5, "javaw.exe", LIGHT_EXE, 100.0)
-    env.procs[6] = ProcInfo(6, "cool.exe", GAME_EXE, 200.0)
-    step(env, 2)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
-    del env.procs[6]
-    step(env, 3)                                   # обычная игра закрылась, лёгкая осталась
-    assert env.power.history[-1].overlay == OVERLAY_EFFICIENCY and env.power.history[-1].cpu_ac == 100
-
-
-def test_light_closed_goes_back_to_quiet_30(env):
-    add_light(env)
-    env.procs[5] = ProcInfo(5, "javaw.exe", LIGHT_EXE, 100.0)
-    step(env, 2)
-    del env.procs[5]
-    step(env, 6)
-    p = env.power.history[-1]
-    assert p.overlay == OVERLAY_EFFICIENCY and p.cpu_ac == 30
-
-
-def test_switch_running_game_to_light_applies_immediately(env):
-    add_game(env)
-    env.procs[10] = ProcInfo(10, "cool.exe", GAME_EXE, 500.0)
-    step(env)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
-    env.store.set_profile(make_id(GAME_EXE), "light")
-    step(env)
-    assert env.power.history[-1].overlay == OVERLAY_EFFICIENCY and env.power.history[-1].cpu_ac == 100
-
-
 def test_removing_game_from_list_drops_running_tracking(env):
     add_game(env)
     env.procs[10] = ProcInfo(10, "cool.exe", GAME_EXE, 500.0)
     step(env)
     env.store.remove_game(make_id(GAME_EXE))
     step(env, 6)
-    assert not env.eng.tracked and last_overlay(env) == OVERLAY_EFFICIENCY and env.power.history[-1].cpu_ac == 30
-
-
-def test_live_caught_process_can_be_converted_to_light(env):
-    env.procs[20] = ProcInfo(20, "roblox.exe", r"C:\R\roblox.exe", 500.0)
-    env.gpu.values = {20: 90.0}
-    step(env, 6)
-    assert env.eng.tracked[20].reason == "gpu" and last_overlay(env) == OVERLAY_PERFORMANCE
-    env.store.add_game(Game(id="r1", name="Roblox", exes=[r"C:\R\roblox.exe"], profile="light"))
-    step(env, 2)
-    assert env.eng.tracked[20].profile == "light" and env.power.history[-1].overlay == OVERLAY_EFFICIENCY
+    assert not env.eng.tracked and last_overlay(env) == OVERLAY_EFFICIENCY and env.power.history[-1].cpu_ac == 100
 
 
 def test_candidates_groups_by_exe_and_marks_tracked(env):
@@ -348,15 +261,146 @@ def test_drop_name_stops_game_mode(env):
     assert env.eng.drop_name("mystery.exe") == 1
     env.gpu.values = {}
     step(env, 6)
-    assert last_overlay(env) == OVERLAY_EFFICIENCY and env.power.history[-1].cpu_ac == 30
+    assert last_overlay(env) == OVERLAY_EFFICIENCY and env.power.history[-1].cpu_ac == 100
 
 
-def test_store_profile_helpers_and_preserved_on_rescan(env):
-    add_game(env)
-    gid = make_id(GAME_EXE)
-    assert env.store.set_profile_by_exe("COOL.exe", "light") == ["Cool"]
-    env.store.merge_scan([Game(id=gid, name="Cool", exes=[GAME_EXE], api="DirectX 12")])
-    assert env.store.games[gid].profile == "light" and env.store.games[gid].api == "DirectX 12"
-    env.store.add_game(Game(id=gid, name="Cool", exes=[GAME_EXE]))      # повторное ручное добавление
-    assert env.store.games[gid].profile == "light"
-    assert env.store.remove_games_by_exe_name("cool.exe") == ["Cool"] and gid not in env.store.games
+# ---------------------------------------------------------------- три режима питания
+def play(e, pid=10):
+    add_game(e)
+    e.procs[pid] = ProcInfo(pid, "cool.exe", GAME_EXE, 500.0)
+    step(e)
+    assert e.eng.applied == "max"
+
+
+def test_three_modes_match_the_system_ones(env):
+    for mode, overlay in (("max", OVERLAY_PERFORMANCE), ("balanced", OVERLAY_BALANCED), ("saver", OVERLAY_EFFICIENCY)):
+        env.eng.set_mode(mode)
+        p = env.power.history[-1]
+        assert p.overlay == overlay and (p.cpu_ac, p.cpu_dc) == (100, 100)
+        step(env, 10)
+        assert last_overlay(env) == overlay and env.store.settings.mode == mode
+    with pytest.raises(ValueError):
+        env.eng.set_mode("auto")
+
+
+@pytest.mark.parametrize("base,overlay", [("saver", OVERLAY_EFFICIENCY), ("balanced", OVERLAY_BALANCED),
+                                          ("max", OVERLAY_PERFORMANCE)])
+def test_game_takes_max_and_returns_chosen_mode(env, base, overlay):
+    env.eng.set_mode(base)
+    play(env)
+    assert last_overlay(env) == OVERLAY_PERFORMANCE and env.store.settings.mode == base
+    del env.procs[10]
+    step(env, 6)
+    assert last_overlay(env) == overlay and env.eng.applied == base
+
+
+def test_choice_during_game_wins_and_next_game_is_max_again(env):
+    play(env)
+    env.eng.set_mode("balanced")
+    assert last_overlay(env) == OVERLAY_BALANCED          # сразу, хотя игра идёт
+    step(env, 20)
+    assert last_overlay(env) == OVERLAY_BALANCED
+    del env.procs[10]
+    step(env, 6)
+    assert env.eng.applied == "balanced" and env.eng.override is None
+    env.procs[11] = ProcInfo(11, "cool.exe", GAME_EXE, 900.0)
+    step(env)
+    assert last_overlay(env) == OVERLAY_PERFORMANCE
+
+
+def test_choice_survives_quick_relaunch(env):
+    play(env)
+    env.eng.set_mode("balanced")
+    del env.procs[10]
+    step(env, 1)
+    env.procs[11] = ProcInfo(11, "cool.exe", GAME_EXE, 900.0)
+    step(env, 3)
+    assert env.eng.applied == "balanced"
+
+
+def test_choice_right_after_game_applies_at_once(env):
+    play(env)
+    del env.procs[10]
+    step(env, 1)                                          # ещё пауза после игры
+    env.eng.set_mode("balanced")
+    assert last_overlay(env) == OVERLAY_BALANCED
+
+
+def test_system_change_is_followed(env):
+    step(env)
+    env.power.history.append(env.eng.profile_for("balanced"))      # человек поменял режим в самой системе
+    n = len(env.power.history)
+    step(env, 6)
+    assert env.eng.applied == "balanced" and env.store.settings.mode == "balanced"
+    assert len(env.power.history) == n                    # свой режим не навязываем
+
+
+def test_system_change_during_game_lasts_until_it_closes(env):
+    play(env)
+    env.power.history.append(env.eng.profile_for("balanced"))
+    step(env, 6)
+    assert env.eng.applied == "balanced" and env.store.settings.mode == "saver"
+    del env.procs[10]
+    step(env, 6)
+    assert last_overlay(env) == OVERLAY_EFFICIENCY
+
+
+def test_mode_the_system_did_not_accept_is_not_a_user_choice(env):
+    """Система на каждый наш режим отвечает «сбалансированный»: выбор человека от этого не меняется."""
+    env.power.current_overlay = lambda: OVERLAY_BALANCED
+    env.eng.set_mode("max")
+    step(env, 30)
+    assert env.store.settings.mode == "max" and env.eng.applied == "max"
+
+
+def test_unknown_system_mode_is_ignored(env):
+    step(env)
+    env.power.current_overlay = lambda: "3af9b8d9-7c97-431d-ad78-34a8bfea439f"
+    step(env, 10)
+    assert env.store.settings.mode == "saver" and env.eng.applied == "saver"
+
+
+def test_plug_change_puts_our_mode_back(env):
+    """Windows хранит режим отдельно для сети и батареи: выдернули провод — это не выбор человека."""
+    bat = [(True, 80)]
+    env.eng.battery_probe = lambda: bat[0]
+    play(env)
+    bat[0] = (False, 80)
+    env.power.history.append(env.eng.profile_for("balanced"))      # система переставила сама
+    step(env)
+    assert last_overlay(env) == OVERLAY_PERFORMANCE
+    env.power.history.append(env.eng.profile_for("balanced"))      # и ещё раз, с опозданием
+    step(env, 7)
+    assert last_overlay(env) == OVERLAY_PERFORMANCE and env.eng.override is None
+
+
+def test_cpu_limits_are_shared_by_all_modes(env):
+    env.store.settings.cpu_ac, env.store.settings.cpu_dc = 70, 40
+    for mode in ("saver", "balanced", "max"):
+        env.eng.set_mode(mode)
+        p = env.power.history[-1]
+        assert (p.cpu_ac, p.cpu_dc) == (70, 40)
+    env.eng.shutdown()
+    assert env.power.history[-1].cpu_ac == 100            # после выхода ограничения не остаётся
+
+
+def test_failed_reapply_is_retried(env):
+    step(env)
+    env.power.fail = True
+    env.eng.reapply()
+    assert env.eng.snapshot()["power_ok"] is False
+    env.power.fail = False
+    step(env, 6)
+    assert env.eng.snapshot()["power_ok"] is True
+
+
+def test_state_file_of_old_version_is_accepted(env):
+    import json
+    (env.tmp / "state.json").write_text(json.dumps({"applied": "light", "tracked": [
+        {"pid": 10, "ctime": 500.0, "name": "cool.exe", "exe": GAME_EXE, "reason": "known", "label": "Cool",
+         "since": 1.0, "profile": "light", "game_id": "x"}]}), encoding="utf-8")
+    env.procs[10] = ProcInfo(10, "cool.exe", GAME_EXE, 500.0)
+    eng2 = Engine(env.store, DryRunPower(), FakeGpuMonitor(), lister=lambda: list(env.procs.values()),
+                  clock=env.clock, state_file=env.tmp / "state.json")
+    eng2.start()
+    assert 10 in eng2.tracked

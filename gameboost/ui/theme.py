@@ -16,16 +16,14 @@ PALETTES = {
 }
 
 
-# Crisp, modern status tones for Game / Light / Ignore pills
+# Crisp, modern status tones for Game / Ignore pills
 TONES = {
     "light": dict(
         g=("rgba(5,150,105,22)", "#047857", "rgba(5,150,105,85)", "rgba(5,150,105,40)"),
-        y=("rgba(217,119,6,22)", "#b45309", "rgba(217,119,6,85)", "rgba(217,119,6,40)"),
         r=("rgba(225,29,72,20)", "#be123c", "rgba(225,29,72,80)", "rgba(225,29,72,36)"),
     ),
     "dark": dict(
         g=("rgba(16,185,129,28)", "#34d399", "rgba(16,185,129,95)", "rgba(16,185,129,50)"),
-        y=("rgba(245,158,11,28)", "#fbbf24", "rgba(245,158,11,95)", "rgba(245,158,11,50)"),
         r=("rgba(244,63,94,28)", "#fb7185", "rgba(244,63,94,95)", "rgba(244,63,94,50)"),
     ),
 }
@@ -46,7 +44,8 @@ GLASS = {
 }
 
 
-def stylesheet(name: str, check_png: str = "", glass: bool = False, solid_popup: bool = False) -> str:
+def stylesheet(name: str, check_png: str = "", glass: bool = False, solid_popup: bool = False,
+               arrows: tuple[str, str] = ("", "")) -> str:
     p = dict(PALETTES.get(name, PALETTES["light"]))
     t = TONES.get(name, TONES["light"])
     p["side"], p["popup"] = p["panel"], p["panel"]
@@ -57,6 +56,7 @@ def stylesheet(name: str, check_png: str = "", glass: bool = False, solid_popup:
     tipb = "#b6bcc8" if name == "light" else "#565b68"     # рамка подсказки: заметная на любом фоне
     dlg = "#f3f3f5" if name == "light" else "#2b2b30"      # диалоги всегда сплошные, иначе белый текст на белом
     check = f"image: url({check_png.replace(chr(92), '/')});" if check_png else ""
+    up, down = (f"image: url({a.replace(chr(92), '/')});" if a else "" for a in arrows)
     if name == "light":
         card_top = "rgba(255,255,255,220)" if glass else "#ffffff"
         card_bot = "rgba(241,245,249,185)" if glass else "#f4f7fb"
@@ -99,8 +99,6 @@ QLabel#big {{ font-size: 26px; font-weight: 700; letter-spacing: -0.6px; }}
 QLabel#sub {{ color: {p['sub']}; }}
 QLabel#badge {{ background: {p['accent_soft']}; color: {p['accent']}; border: 1px solid {p['accent']}; border-radius: 6px; padding: 2px 8px;
                font-size: 11px; font-weight: 600; }}
-QLabel#badgeQuiet {{ background: {p['quiet_soft']}; color: {p['quiet']}; border: 1px solid {p['quiet']}; border-radius: 6px; padding: 2px 8px;
-                    font-size: 11px; font-weight: 600; }}
 QLabel#pillRun {{ color: {p['accent']}; font-weight: 600; font-size: 12px; }}
 QLabel#warn {{ color: {p['danger']}; }}
 
@@ -143,16 +141,16 @@ QPushButton#primary:disabled {{
     border: 1px solid {p['border']}; border-bottom: 1px solid {p['border']};
 }}
 
-QPushButton#seg, QPushButton#segQuiet {{
-    border-radius: 9px; padding: 8px 18px;
+QPushButton#seg, QPushButton#segQuiet, QPushButton#segBalanced {{
+    border-radius: 9px; padding: 8px 14px;
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p['panel2']}, stop:1 {p['muted']});
     border-top: 1px solid {p['border']}; border-left: 1px solid {p['border']};
     border-right: 1px solid {p['border']}; border-bottom: 3px solid {p['border']};
     color: {p['sub']}; font-weight: 500;
 }}
-QPushButton#seg:hover, QPushButton#segQuiet:hover {{ color: {p['text']}; }}
-QPushButton#seg:pressed, QPushButton#segQuiet:pressed {{
-    padding: 10px 18px 6px 18px;
+QPushButton#seg:hover, QPushButton#segQuiet:hover, QPushButton#segBalanced:hover {{ color: {p['text']}; }}
+QPushButton#seg:pressed, QPushButton#segQuiet:pressed, QPushButton#segBalanced:pressed {{
+    padding: 10px 14px 6px 14px;
     border-top: 3px solid {p['border']}; border-bottom: 1px solid {p['border']};
 }}
 QPushButton#seg:checked {{
@@ -160,33 +158,36 @@ QPushButton#seg:checked {{
     color: #ffffff; font-weight: 700;
     border-top: 3px solid #064e3b; border-left: 1px solid #047857;
     border-right: 1px solid #047857; border-bottom: 1px solid #10b981;
-    padding: 10px 18px 6px 18px;
+    padding: 10px 14px 6px 14px;
+}}
+QPushButton#segBalanced:checked {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #b45309, stop:1 #d97706);
+    color: #ffffff; font-weight: 700;
+    border-top: 3px solid #78350f; border-left: 1px solid #b45309;
+    border-right: 1px solid #b45309; border-bottom: 1px solid #f59e0b;
+    padding: 10px 14px 6px 14px;
 }}
 QPushButton#segQuiet:checked {{
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0e7490, stop:1 #0891b2);
     color: #ffffff; font-weight: 700;
     border-top: 3px solid #164e63; border-left: 1px solid #0e7490;
     border-right: 1px solid #0e7490; border-bottom: 1px solid #22d3ee;
-    padding: 10px 18px 6px 18px;
+    padding: 10px 14px 6px 14px;
 }}
 QPushButton#seg[blink="true"] {{ background: rgba(16,185,129,210); color: #ffffff; border: 1px solid #6ee7b7; border-bottom: 3px solid #047857; }}
 
 QFrame#termScreen {{ background: #090c12; border-radius: 12px; border: 1px solid #1e293b; }}
 QLabel#termText {{ background: transparent; color: #e2e8f0; font-family: 'Cascadia Mono', 'Consolas', 'DejaVu Sans Mono', monospace; font-size: 13px; }}
 QFrame#runRow {{ background: {card_bg}; {card_border} border-radius: 11px; }}
-QPushButton#actGame, QPushButton#actLight, QPushButton#actIgnore {{ padding: 6px 13px; border-radius: 8px; font-weight: 600; }}
+QPushButton#actGame, QPushButton#actIgnore {{ padding: 6px 13px; border-radius: 8px; font-weight: 600; }}
 QPushButton#actGame {{ background: {t['g'][0]}; color: {t['g'][1]}; border: 1px solid {t['g'][2]}; border-bottom: 2px solid {t['g'][2]}; }}
 QPushButton#actGame:hover {{ background: {t['g'][3]}; }}
 QPushButton#actGame:pressed, QPushButton#actGame:checked {{ background: {t['g'][3]}; border-top: 2px solid {t['g'][2]}; border-bottom: 1px solid {t['g'][2]}; padding: 7px 13px 5px 13px; }}
-QPushButton#actLight {{ background: {t['y'][0]}; color: {t['y'][1]}; border: 1px solid {t['y'][2]}; border-bottom: 2px solid {t['y'][2]}; }}
-QPushButton#actLight:hover {{ background: {t['y'][3]}; }}
-QPushButton#actLight:pressed, QPushButton#actLight:checked {{ background: {t['y'][3]}; border-top: 2px solid {t['y'][2]}; border-bottom: 1px solid {t['y'][2]}; padding: 7px 13px 5px 13px; }}
 QPushButton#actIgnore {{ background: {t['r'][0]}; color: {t['r'][1]}; border: 1px solid {t['r'][2]}; border-bottom: 2px solid {t['r'][2]}; }}
 QPushButton#actIgnore:hover {{ background: {t['r'][3]}; }}
 QPushButton#actIgnore:pressed, QPushButton#actIgnore:checked {{ background: {t['r'][3]}; border-top: 2px solid {t['r'][2]}; border-bottom: 1px solid {t['r'][2]}; padding: 7px 13px 5px 13px; }}
 QPushButton#actReset {{ padding: 6px 13px; border-radius: 8px; color: {p['sub']}; }}
 QLabel#badgeGame {{ background: {t['g'][3]}; color: {t['g'][1]}; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }}
-QLabel#badgeLight {{ background: {t['y'][3]}; color: {t['y'][1]}; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }}
 QLabel#badgeIgnore {{ background: {t['r'][3]}; color: {t['r'][1]}; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; }}
 QPushButton#icon {{ border-radius: 9px; padding: 0; min-width: 40px; max-width: 40px; min-height: 40px; max-height: 40px; font-size: 16px; }}
 QPushButton#icon:pressed, QPushButton#icon:checked {{ padding: 2px 0 0 0; border-top: 2px solid {p['border']}; border-bottom: 1px solid {p['border']}; }}
@@ -196,6 +197,15 @@ QToolButton::menu-indicator {{ image: none; }}
 
 QSpinBox, QDoubleSpinBox {{ min-height: 22px; padding: 8px 14px; qproperty-alignment: AlignCenter; }}
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0px; border: none; }}
+QSpinBox#cpuSpin {{ padding: 8px 32px 8px 14px; }}
+QSpinBox#cpuSpin::up-button, QSpinBox#cpuSpin::down-button {{ subcontrol-origin: border; width: 28px;
+        border-left: 1px solid {p['border']}; background: {p['panel2']}; }}
+QSpinBox#cpuSpin::up-button {{ subcontrol-position: top right; border-top-right-radius: 8px; border-bottom: 1px solid {p['border']}; }}
+QSpinBox#cpuSpin::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 8px; }}
+QSpinBox#cpuSpin::up-button:hover, QSpinBox#cpuSpin::down-button:hover {{ background: {p['muted']}; }}
+QSpinBox#cpuSpin::up-button:pressed, QSpinBox#cpuSpin::down-button:pressed {{ background: {p['border']}; }}
+QSpinBox#cpuSpin::up-arrow {{ width: 12px; height: 12px; {up} }}
+QSpinBox#cpuSpin::down-arrow {{ width: 12px; height: 12px; {down} }}
 QLineEdit, QComboBox {{ background: {p['input']}; border: 1px solid {p['border']};
         border-radius: 9px; padding: 8px 14px; selection-background-color: {p['muted']}; selection-color: {p['text']}; }}
 QSpinBox, QDoubleSpinBox {{ background: {p['input']}; border: 1px solid {p['border']};

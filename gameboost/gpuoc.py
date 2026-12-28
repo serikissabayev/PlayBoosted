@@ -60,12 +60,6 @@ class NullOC:
     def current_offset(self) -> int | None:
         return None
 
-    def power_ratio(self) -> float | None:
-        return None
-
-    def process_vram_mb(self) -> dict[int, float]:
-        return {}
-
     def set_clock_cap(self, pct: int) -> bool:
         return False
 
@@ -225,42 +219,9 @@ class NvmlOC:
         return None
 
     # ---------------------------------------------------------------- умный режим
-    def power_ratio(self) -> float | None:
-        """Сколько видеокарта тратит сейчас от своего лимита мощности (0..1+). Для распознавания лёгких игр."""
-        ct = self._c()
-        use, lim = ct.c_uint(), ct.c_uint()
-        fu = getattr(self.lib, "nvmlDeviceGetPowerUsage", None)
-        fl = getattr(self.lib, "nvmlDeviceGetEnforcedPowerLimit", None)
-        if fu is None or fl is None or self.handle is None:
-            return None
-        if fu(self.handle, ct.byref(use)) != 0 or fl(self.handle, ct.byref(lim)) != 0 or lim.value == 0:
-            return None
-        return use.value / lim.value
-
-    def process_vram_mb(self) -> dict[int, float]:
-        """Видеопамять процессов (МБ). На Linux драйвер её сообщает; на Windows обычно нет, там берём счётчики PDH."""
-        ct = self._c()
-        fn = getattr(self.lib, "nvmlDeviceGetGraphicsRunningProcesses_v3", None) or \
-            getattr(self.lib, "nvmlDeviceGetGraphicsRunningProcesses_v2", None)
-        if fn is None or self.handle is None:
-            return {}
-
-        class Info(ct.Structure):
-            _fields_ = [("pid", ct.c_uint), ("usedGpuMemory", ct.c_ulonglong),
-                        ("gpuInstanceId", ct.c_uint), ("computeInstanceId", ct.c_uint)]
-        n = ct.c_uint(64)
-        arr = (Info * 64)()
-        if fn(self.handle, ct.byref(n), arr) != 0:
-            return {}
-        out: dict[int, float] = {}
-        for i in range(min(n.value, 64)):
-            mem = arr[i].usedGpuMemory
-            if mem and mem < (1 << 62):                    # «недоступно» драйвер отдаёт огромным числом
-                out[int(arr[i].pid)] = mem / (1024 * 1024)
-        return out
-
     def set_clock_cap(self, pct: int) -> bool:
-        """Ограничить частоту ядра pct% от максимальной (лёгкие игры: тише и холоднее). 0 или 100 = снять."""
+        """Ограничить частоту ядра pct% от максимальной . 0 или 100 = снять. Программа теперь только снимает то,
+        что могла оставить прошлая версия."""
         ct = self._c()
         if self.handle is None:
             return False

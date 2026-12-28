@@ -7,11 +7,13 @@ import sys
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
-                             QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                             QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                              QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox,
                              QToolButton, QVBoxLayout, QWidget)
 
 from .. import autostart
+from ..config import MODE_BALANCED, MODE_MAX, MODE_SAVER
+from ..engine import Engine
 from ..i18n import tr
 from . import icons
 from . import pick_dialog as dlg
@@ -124,14 +126,12 @@ class HomePage(QWidget):
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.seg_buttons = {}
-        for key, text, obj, tip in (
-                ("auto", tr("Авто"), "seg",
-                 tr("Режим переключается сам: игровой при запуске игры, тихий когда игр нет")),
-                ("game", tr("Игра"), "seg",
-                 tr("Всегда держать игровой режим (максимальная производительность), даже если игр нет")),
-                ("quiet", tr("Тихий"), "segQuiet",
-                 tr("Всегда держать тихий режим (экономия энергии), даже если запущена игра"))):
-            b = QPushButton(text)
+        for key, obj, tip in (
+                (MODE_SAVER, "segQuiet", tr("Тот же режим экономии энергии, что в самой системе")),
+                (MODE_BALANCED, "segBalanced", tr("Тот же сбалансированный режим, что в самой системе")),
+                (MODE_MAX, "seg", tr("Тот же режим максимальной производительности, что в самой системе. "
+                                     "Когда запускается игра, включается сам"))):
+            b = QPushButton(Engine.MODE_NAMES()[key])
             b.setCheckable(True)
             b.setObjectName(obj)
             b.setToolTip(tip)
@@ -157,7 +157,7 @@ class HomePage(QWidget):
         mini = QHBoxLayout()
         mini.setSpacing(14)
         self.m_games = self._mini(mini, tr("Игр в базе"),
-                                  tr("Сколько игр в вашем списке. Для них игровой режим включается сразу при запуске"))
+                                  tr("Сколько игр в вашем списке. Для них максимальный режим включается сразу при запуске"))
         self.m_gpu = self._mini(mini, tr("Загрузка GPU (3D)"),
                                 tr("Какие программы сейчас сильнее всего грузят 3D-движок видеокарты"))
         self.m_gpu_src = self._mini(mini, tr("Видеокарта"), tr("Видеокарта, которую нашла программа"))
@@ -226,7 +226,7 @@ class HomePage(QWidget):
     OC_NAMES = {0: "", 1: "Low", 2: "Medium", 3: "High", 4: "Critical"}
 
     def _knob_turned(self, level: int):
-        """Поворот крутилки разгона. Подтверждение только для Critical; режим «Игра» включается сам."""
+        """Поворот крутилки разгона. Подтверждение только для Critical; максимальный режим включается сам."""
         if level == 4 and not dlg.confirm(
                 self, tr("Разгон GPU: Critical"),
                 tr("Critical: +10% к частоте видеокарты. Это уже много: возможны артефакты на экране, вылеты игры "
@@ -235,8 +235,8 @@ class HomePage(QWidget):
             return
         smart_game = self._oc_snap.get("smart_auto_game", False)
         if level > 0 and not self._oc_snap.get("game", False) and not smart_game:
-            self.mode_chosen.emit("game")
-            self.notice.emit(tr("Включён режим «Игра»: разгон работает в нём"))
+            self.mode_chosen.emit(MODE_MAX)
+            self.notice.emit(tr("Включена максимальная производительность: разгон работает в ней"))
         elif smart_game:
             self.notice.emit(tr("Запомнил разгон для этой игры: дальше он будет включаться сам") if level
                              else tr("Для этой игры разгон больше не включается"))
@@ -290,11 +290,12 @@ class HomePage(QWidget):
 
     def _update_oc(self, snap: dict):
         oc = snap["oc"]
-        game = snap["setting"] == "game"
+        maxed = snap["override"] in (None, MODE_MAX)      # человек не увёл игру в другой режим
+        game = snap["setting"] == MODE_MAX and maxed
         self.knob.set_active(bool(oc["available"]))
         sm = snap.get("smart") or {}
         self._oc_snap = {"game": game, "available": oc["available"], "hint": oc.get("hint", ""),
-                         "smart_auto_game": bool(sm.get("on")) and snap["setting"] == "auto" and bool(sm.get("game_ids"))}
+                         "smart_auto_game": bool(sm.get("on")) and snap["setting"] != MODE_MAX and maxed and bool(sm.get("game_ids"))}
         self.knob.set_level(oc["level"])
         name = self.OC_NAMES[oc["level"]]
         pct = {1: 3, 2: 5, 3: 7, 4: 10}.get(oc["level"], 0)
@@ -324,7 +325,7 @@ class HomePage(QWidget):
             txt = tr("Разгон GPU: выкл")
         self.oc_caption.setText(txt)
         tip = tr("Разгон видеокарты: точки сверху Low 3%, Medium 5%, High 7%, Critical 10% от максимальной частоты. "
-                 "Поворот ручки сам включает режим «Игра». Разгон снимается, если выбрать «Авто» или «Тихий», "
+                 "Поворот ручки сам включает максимальную производительность. Разгон снимается, если выбрать другой режим, "
                  "при закрытии программы и при нагреве видеокарты до 87°C")
         if oc["error"] == "stuck":
             tip += "\n" + tr("Если надпись не пропадает минуту, перезагрузите компьютер: после перезагрузки частота всегда заводская")
@@ -390,16 +391,18 @@ class HomePage(QWidget):
         if key != self._last_mode:
             self._last_mode = key
             self.icon.setPixmap(icons.mode_pixmap(mode, 84, snap["power_ok"]))
-        self.title.setText({"game": tr("Игровой режим"), "light": tr("Режим лёгкой игры")}.get(mode, tr("Тихий режим")))
+        self.title.setText(Engine.MODE_NAMES()[mode])
         self.sub.setText(snap["profile"])
         running = snap["tracked"]
         if running:
-            self.games_line.setText(tr("Сейчас запущено: {games}",
-                                       games=", ".join(f"{t['label']} (PID {t['pid']})" for t in running)))
+            line = tr("Сейчас запущено: {games}",
+                      games=", ".join(f"{t['label']} (PID {t['pid']})" for t in running))
+            if snap["setting"] != mode:
+                line += "\n" + tr("После игры вернётся режим «{mode}»", mode=Engine.MODE_NAMES()[snap["setting"]])
+            self.games_line.setText(line)
         else:
-            self.games_line.setText(tr("Игры не запущены, ноутбук экономит энергию") if mode == "quiet"
-                                    else tr("Режим включён вручную"))
-        btn = self.seg_buttons[snap["setting"]]
+            self.games_line.setText(tr("Игры не запущены"))
+        btn = self.seg_buttons[mode]
         if not btn.isChecked():
             btn.setChecked(True)
         self.m_games.setText(str(n_games))
@@ -424,7 +427,6 @@ class GameCard(QFrame):
     removed = Signal(str)
     renamed = Signal(str)
     open_folder = Signal(str)
-    profile_toggled = Signal(str)
 
     W, H = 220, 236
 
@@ -443,11 +445,6 @@ class GameCard(QFrame):
         tl = QVBoxLayout(self.tile)
         tl.setContentsMargins(8, 8, 8, 8)
         brow = QHBoxLayout()
-        self.light = QLabel(tr("лёгкая"))
-        self.light.setObjectName("badgeQuiet")
-        self.light.setToolTip(tr("Лёгкая игра: энергосбережение, но процессор без лимита"))
-        self.light.setVisible(game.profile == "light")
-        brow.addWidget(self.light)
         brow.addStretch(1)
         self.badge = QLabel(game.api or "—")
         self.badge.setObjectName("badge")
@@ -478,13 +475,10 @@ class GameCard(QFrame):
         row2.addStretch(1)
         mb = QToolButton()
         mb.setText(tr("Ещё"))
-        mb.setToolTip(tr("Переименовать, сменить профиль, открыть папку или удалить игру из списка"))
+        mb.setToolTip(tr("Переименовать, открыть папку или удалить игру из списка"))
         mb.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         m = QMenu(mb)
         m.addAction(tr("Переименовать"), lambda: self.renamed.emit(game.id))
-        m.addAction(tr("Сделать обычной игрой") if game.profile == "light"
-                    else tr("Сделать лёгкой (энергосбережение, CPU без лимита)"),
-                    lambda: self.profile_toggled.emit(game.id))
         m.addAction(tr("Открыть папку"), lambda: self.open_folder.emit(game.id))
         m.addSeparator()
         m.addAction(tr("Удалить из списка"), lambda: self.removed.emit(game.id))
@@ -620,7 +614,6 @@ class GamesPage(QWidget):
             c.removed.connect(self._remove)
             c.renamed.connect(self._rename)
             c.open_folder.connect(self._open_folder)
-            c.profile_toggled.connect(self._toggle_profile)
             c.set_running(g.name in self._running)
             self.cards[g.id] = c
         self.count.setText(tr("Показано {shown} из {total}", shown=len(shown), total=total))
@@ -658,11 +651,6 @@ class GamesPage(QWidget):
                              tr("Убрать"), tr("Отмена")):
             self.ctl.remove_game(gid)
 
-    def _toggle_profile(self, gid):
-        g = self.ctl.store.games.get(gid)
-        if g:
-            self.ctl.set_profile(gid, "full" if g.profile == "light" else "light")
-
     def _rename(self, gid):
         g = self.ctl.store.games.get(gid)
         if g:
@@ -692,26 +680,6 @@ class ExclusionsPage(QWidget):
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
 
-        # --- лёгкие игры ---
-        light = QFrame()
-        light.setObjectName("panel")
-        ll = QVBoxLayout(light)
-        ll.setContentsMargins(18, 14, 18, 14)
-        ll.setSpacing(8)
-        ll.addWidget(_label(tr("Лёгкие игры"), "h2"))
-        ll.addWidget(_label(tr("Запускаются в режиме энергосбережения, но процессор работает без лимита. "
-                               "Подходит для Minecraft, Roblox и других игр, которым не нужна вся мощность видеокарты."),
-                            "sub", True))
-        self.light_list = QListWidget()
-        self.light_list.setMinimumHeight(130)
-        self.light_list.setToolTip(tr("Игры с профилем «лёгкая». Выберите и нажмите кнопку ниже, чтобы вернуть обычный режим"))
-        ll.addWidget(self.light_list)
-        back = QPushButton(tr("Вернуть в обычные игры"))
-        back.setToolTip(tr("Для выбранной игры снова включится полный игровой режим"))
-        back.clicked.connect(self._to_full)
-        ll.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
-        v.addWidget(light)
-
         # --- игнорировать ---
         ign = QFrame()
         ign.setObjectName("panel")
@@ -736,7 +704,7 @@ class ExclusionsPage(QWidget):
         il.addLayout(row)
         self.list = QListWidget()
         self.list.setMinimumHeight(200)
-        self.list.setToolTip(tr("Программы, которые не включают игровой режим"))
+        self.list.setToolTip(tr("Программы, которые не включают максимальный режим"))
         il.addWidget(self.list)
         rm = QPushButton(tr("Убрать выбранное"))
         rm.setToolTip(tr("Убрать выбранные программы из списка игнорируемых"))
@@ -751,18 +719,6 @@ class ExclusionsPage(QWidget):
     def refresh(self, *_):
         self.list.clear()
         self.list.addItems(sorted(self.ctl.store.exclusions))
-        self.light_list.clear()
-        for g in sorted(self.ctl.store.games.values(), key=lambda g: g.name.lower()):
-            if g.profile == "light":
-                it = QListWidgetItem(g.name)
-                it.setData(Qt.ItemDataRole.UserRole, g.id)
-                it.setToolTip("\n".join(g.exes))
-                self.light_list.addItem(it)
-
-    def _to_full(self):
-        for it in self.light_list.selectedItems():
-            self.ctl.set_profile(it.data(Qt.ItemDataRole.UserRole), "full")
-        self.refresh()
 
     def add(self):
         if self.edit.text().strip():
@@ -786,6 +742,10 @@ class SettingsPage(QWidget):
         super().__init__()
         self.ctl = ctl
         s = ctl.store.settings
+        self._reapply = QTimer(self)              # стрелку жмут много раз подряд: применяем один раз, когда закончили
+        self._reapply.setSingleShot(True)
+        self._reapply.setInterval(400)
+        self._reapply.timeout.connect(ctl.engine.reapply)
         lay = _page_layout(self)
         lay.addWidget(_label(tr("Настройки"), "h1"))
         scroll = QScrollArea()
@@ -798,13 +758,10 @@ class SettingsPage(QWidget):
         lay.addWidget(scroll, 1)
 
         v.addWidget(self._section(tr("Лимит процессора (макс. состояние CPU)"), [
-            (tr("Тихий режим, от сети, %"), self._spin(s, "quiet_cpu_ac", 5, 100, reapply=True),
-             tr("Максимальная загрузка процессора в тихом режиме при питании от сети. 30% заметно снижает нагрев и шум")),
-            (tr("Тихий режим, от батареи, %"), self._spin(s, "quiet_cpu_dc", 5, 100, reapply=True),
-             tr("То же при работе от батареи")),
-            (tr("Игровой режим, от сети, %"), self._spin(s, "game_cpu_ac", 5, 100, reapply=True),
-             tr("Лимит процессора в игровом режиме и в режиме лёгкой игры при питании от сети. Обычно 100%")),
-            (tr("Игровой режим, от батареи, %"), self._spin(s, "game_cpu_dc", 5, 100, reapply=True),
+            (tr("От сети, %"), self._cpu_spin(s, "cpu_ac"),
+             tr("Выше этого процессор не разгоняется, пока компьютер работает от сети. Действует во всех режимах. "
+                "100% — без ограничения")),
+            (tr("От батареи, %"), self._cpu_spin(s, "cpu_dc"),
              tr("То же при работе от батареи")),
         ]))
         det = [
@@ -812,15 +769,15 @@ class SettingsPage(QWidget):
              tr("Если программа грузит видеокарту сильнее этого значения, она считается игрой")),
             (tr("Держать порог, секунд"), self._spin(s, "gpu_hold_sec", 2, 120),
              tr("Сколько секунд нагрузка должна держаться выше порога, чтобы программа считалась игрой")),
-            (tr("Пауза перед тихим режимом после закрытия игры, сек"), self._spin(s, "release_delay_sec", 0, 120),
-             tr("Задержка перед возвратом в тихий режим. Защищает от переключений, если игра перезапускается")),
+            (tr("Пауза перед возвратом режима после закрытия игры, сек"), self._spin(s, "release_delay_sec", 0, 120),
+             tr("Задержка перед возвратом режима, который вы выбрали. Защищает от переключений, если игра перезапускается")),
             (tr("Период опроса, сек"), self._spin(s, "poll_interval", 1, 10),
              tr("Как часто программа проверяет запущенные процессы")),
         ]
         v.addWidget(self._energy_section(s))
         sec = self._section(tr("Определение игр"), det)
         sec.layout().addWidget(_tip(self._check(s, "live_detect", tr("Ловить неизвестные игры по нагрузке на GPU")),
-                                    tr("Если выключить, игровой режим включается только для игр из вашего списка")))
+                                    tr("Если выключить, максимальный режим включается только для игр из вашего списка")))
         sec.layout().addWidget(_tip(self._check(s, "ask_unknown", tr("Спрашивать, добавить ли пойманную игру в список")),
                                     tr("После определения игры по нагрузке программа предложит добавить её в список")))
         v.addWidget(sec)
@@ -839,7 +796,7 @@ class SettingsPage(QWidget):
         self.c_wd.toggled.connect(self._watchdog)
         self.c_smart = _tip(QCheckBox(tr("Умный режим: программа сама решает, что включать")),
                             tr("Сама добавляет новые игры, запоминает разгон для каждой игры и снижает его при нагреве "
-                               "или сбое драйвера, делает лёгкие игры тише, бережёт батарею, включает кулер на максимум "
+                               "или сбое драйвера, бережёт батарею, включает кулер на максимум "
                                "в жару. Если выключить, программа работает по-старому: только то, что вы выбрали сами"))
         self.c_smart.setChecked(s.smart)
         self.c_smart.toggled.connect(lambda on: self.ctl.engine.set_smart(on))
@@ -848,7 +805,7 @@ class SettingsPage(QWidget):
         sys_box.layout().addWidget(self.c_wd)
         sys_box.layout().addWidget(_tip(self._check(s, "restore_on_exit",
                                                     tr("При выходе вернуть обычное питание (Balanced, CPU 100%)")),
-                                        tr("Чтобы после закрытия программы ноутбук не остался с лимитом процессора 30%")))
+                                        tr("Чтобы после закрытия программы ноутбук не остался с ограничением процессора")))
         sys_box.layout().addWidget(_tip(self._check(s, "tooltips", tr("Показывать всплывающие подсказки")),
                                         tr("Подсказки появляются через секунду после наведения мыши")))
         theme_row = QHBoxLayout()
@@ -972,7 +929,16 @@ class SettingsPage(QWidget):
             l.addLayout(r)
         return f
 
-    def _spin(self, s, attr, lo, hi, reapply=False):
+    def _cpu_spin(self, s, attr):
+        """Лимит процессора: число можно вписать или менять стрелками."""
+        w = self._spin(s, attr, 5, 100)
+        w.setObjectName("cpuSpin")
+        w.setButtonSymbols(QSpinBox.ButtonSymbols.UpDownArrows)
+        w.setKeyboardTracking(False)              # «100» вписывают по цифре: 1% и 10% по дороге не применяем
+        w.valueChanged.connect(lambda _: self._reapply.start())
+        return w
+
+    def _spin(self, s, attr, lo, hi):
         val = getattr(s, attr)
         if isinstance(val, float):
             w = QDoubleSpinBox()
@@ -986,8 +952,6 @@ class SettingsPage(QWidget):
         def changed(x):
             setattr(s, attr, type(val)(x))
             self.ctl.store.save()
-            if reapply:
-                QTimer.singleShot(400, self.ctl.engine.reapply)
         w.valueChanged.connect(changed)
         return w
 

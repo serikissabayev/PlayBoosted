@@ -98,7 +98,7 @@ def _leaf(p: QPainter, rect: QRectF):
 
 def mode_pixmap(mode: str, size: int = 64, ok: bool = True) -> QPixmap:
     from pathlib import Path
-    asset_name = "mode_game.png" if mode == "game" else "mode_light.png" if mode == "light" else "mode_quiet.png"
+    asset_name = {"max": "mode_game.png", "balanced": "mode_light.png"}.get(mode, "mode_quiet.png")
     asset = Path(__file__).with_name("assets") / asset_name
     if asset.exists():
         base = QPixmap(str(asset))
@@ -122,14 +122,14 @@ def mode_pixmap(mode: str, size: int = 64, ok: bool = True) -> QPixmap:
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    col = GREEN if mode == "game" else AMBER if mode == "light" else TEAL
+    col = GREEN if mode == "max" else AMBER if mode == "balanced" else TEAL
     if not ok:
         col = RED
     p.setBrush(QBrush(col))
     p.setPen(Qt.PenStyle.NoPen)
     p.drawEllipse(QRectF(size * .04, size * .04, size * .92, size * .92))
     inner = QRectF(size * .27, size * .22, size * .46, size * .56)
-    if mode == "game":
+    if mode == "max":
         _pad(p, QRectF(size * .16, size * .20, size * .68, size * .60), cut=col)
     else:
         _leaf(p, QRectF(size * .25, size * .25, size * .5, size * .5))
@@ -214,6 +214,26 @@ def write_check_png(path: str) -> str:
         p.end()
         pm.save(path, "PNG")
     return path
+
+
+def write_arrow_pngs(folder: str, theme: str) -> tuple[str, str]:
+    """Стрелки вверх и вниз для полей с числом (в QSS можно только через файл)."""
+    import os
+    color = "#475569" if theme == "light" else "#cbd5e1"
+    out = []
+    for name, ys in (("up", (23, 13, 23)), ("down", (13, 23, 13))):
+        path = os.path.join(folder, f"arrow_{name}_{theme}.png")
+        if not os.path.exists(path):
+            pm = QPixmap(36, 36)
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(QPen(QColor(color), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawPolyline(QPolygonF([QPointF(x, y) for x, y in zip((8, 18, 28), ys)]))
+            p.end()
+            pm.save(path, "PNG")
+        out.append(path)
+    return out[0], out[1]
 
 
 def load_fonts() -> str:

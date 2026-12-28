@@ -1,10 +1,10 @@
-"""Видеокарты AMD Radeon: разгон, ограничение мощности для лёгких игр, кулер, температура.
+"""Видеокарты AMD Radeon: разгон, лимит мощности, кулер, температура.
 
 Linux (драйвер amdgpu, файлы в /sys/class/drm/cardN/device):
   * разгон — pp_od_clk_voltage: у Polaris/Vega (RX 400/500, Vega) таблица ступеней «s N МГц мВ»,
     у RDNA «s 1 МГц»; перед записью уровень power_dpm_force_performance_level = manual, сброс «r» + «c»;
     нужен параметр ядра amdgpu.ppfeaturemask с битом overdrive (0x4000), программа включает его одним нажатием;
-  * лёгкие игры — лимит мощности hwmon power1_cap;
+  * лимит мощности hwmon power1_cap;
   * кулер — hwmon pwm1 (через общий модуль fan.py).
 Windows (драйвер Adrenalin, atiadlxx.dll):
   * Polaris/Vega — интерфейс OverdriveN (тот же, что у Wattman): частоты ступеней, лимит мощности, кулер.
@@ -28,7 +28,7 @@ OVERDRIVE_BIT = 0x4000
 AMD_CONF = "/etc/modprobe.d/playboosted-amdgpu.conf"
 STATE_FILE = "/run/playboosted-amd.json"      # исходный лимит мощности (пишет помощник от root)
 
-# Типичная мощность карт (Вт) для оценки «лёгкая или тяжёлая игра» на Windows, где драйвер даёт лимит лишь в %
+# Типичная мощность карт (Вт) для оценки потребления на Windows, где драйвер даёт лимит лишь в %
 BOARD_POWER_W = {"rx 590": 225, "rx 580": 185, "rx 570": 150, "rx 480": 150, "rx 470": 120, "rx 560": 80,
                  "rx 460": 75, "vega 56": 210, "vega 64": 295, "radeon vii": 300}
 
@@ -134,19 +134,11 @@ class AmdSysfs:
         v = _num(os.path.join(self.hw, "power1_cap")) if self.hw else None
         return v / 1e6 if v else None
 
-    def power_ratio(self) -> float | None:
-        p = self.power_w()
-        cap = self._default_cap_uw()
-        return p / (cap / 1e6) if p is not None and cap else None
-
     def current_offset(self) -> int | None:
         return None                                    # исходную частоту знает только помощник
 
     def offset_range(self):
         return None
-
-    def process_vram_mb(self) -> dict[int, float]:
-        return {}
 
     # ------------------------------------------------ запись (root)
     def _level(self, value: str) -> bool:
@@ -218,7 +210,7 @@ class AmdSysfs:
         return int(saved) if saved else _num(os.path.join(self.hw, "power1_cap"))
 
     def set_clock_cap(self, pct: int) -> bool:
-        """Лёгкие игры: лимит мощности pct% от заводского (0 или 100 — вернуть заводской)."""
+        """Лимит мощности pct% от заводского (0 или 100 — вернуть заводской)."""
         if not self.hw or _num(os.path.join(self.hw, "power1_cap")) is None:
             return False
         key = os.path.realpath(self.hw)
@@ -486,14 +478,7 @@ class AdlOdn:
             return None
         return v.value / 256
 
-    def power_ratio(self) -> float | None:
-        w, full = self.power_w(), board_power(self.name)
-        return w / full if w is not None and full else None
-
-    def process_vram_mb(self) -> dict[int, float]:
-        return {}
-
-    # ------------------------------------------------ лимит мощности (лёгкие игры)
+    # ------------------------------------------------ лимит мощности
     def set_clock_cap(self, pct: int) -> bool:
         if not self.odn:
             return False

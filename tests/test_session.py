@@ -72,23 +72,23 @@ def _eng(tmp_path):
 
 def test_locked_session_pauses_and_restores_normal_settings(tmp_path):
     e, probe, clock, applied = _eng(tmp_path)
-    e.set_mode("game")
+    e.set_mode("max")
     e.set_oc_level(2)
     e.set_fan_level(3)
     e.tick()
-    assert e.oc.cur == 150 and e.fan.cur == 3 and e.applied == "game"
+    assert e.oc.cur == 150 and e.fan.cur == 3 and e.applied == "max"
     probe.state = (True, True)                         # Win+L
     clock[0] += 1
     e.tick()
     snap = e.snapshot()
     assert snap["paused"] is True and e.oc.cur == 0 and e.fan.cur == 0
-    assert e.applied is None and applied[-1] == e.profile_for("quiet").overlay      # заблокирован: тихо
-    assert any("тихий режим" in m or "quiet mode" in m for m in snap["log"])
+    assert e.applied is None and applied[-1] == e.profile_for("saver").overlay      # заблокирован: экономный
+    assert any("экономный режим" in m or "power saver" in m for m in snap["log"])
     n = len(applied)
     e.set_oc_level(3)                                  # в заблокированной сессии ничего не применяем
     e.set_fan_level(1)
-    e.set_mode("quiet")
-    e.set_mode("game")
+    e.set_mode("saver")
+    e.set_mode("max")
     clock[0] += 5
     e.tick()
     assert e.oc.cur == 0 and e.fan.cur == 0 and len(applied) == n
@@ -96,7 +96,7 @@ def test_locked_session_pauses_and_restores_normal_settings(tmp_path):
 
 def test_resume_after_grace_reapplies_own_settings(tmp_path):
     e, probe, clock, applied = _eng(tmp_path)
-    e.set_mode("game")
+    e.set_mode("max")
     e.set_oc_level(2)
     e.set_fan_level(2)
     e.tick()
@@ -111,7 +111,7 @@ def test_resume_after_grace_reapplies_own_settings(tmp_path):
     assert not e.paused and e.oc.cur == 999 and e.fan.cur == 3
     clock[0] += Engine.RESUME_GRACE_SEC + 0.1
     e.tick()
-    assert e.applied == "game" and e.oc.cur == 150 and e.fan.cur == 2
+    assert e.applied == "max" and e.oc.cur == 150 and e.fan.cur == 2
     assert any("снова активна" in m or "active again" in m for m in e.snapshot()["log"])
 
 
@@ -185,14 +185,14 @@ def test_session_zero_detected(monkeypatch):
 
 
 def test_lock_is_quiet_other_user_is_default(tmp_path):
-    """Заблокировал экран — тихий режим. Потом вошёл другой пользователь — обычные настройки Windows."""
+    """Заблокировал экран — экономный режим. Потом вошёл другой пользователь — обычные настройки Windows."""
     e, probe, clock, applied = _eng(tmp_path)
-    e.set_mode("game")
+    e.set_mode("max")
     e.tick()
     probe.state = (True, True)                        # Win+L
     clock[0] += 1
     e.tick()
-    assert applied[-1] == e.profile_for("quiet").overlay
+    assert applied[-1] == e.profile_for("saver").overlay
     n = len(applied)
     clock[0] += 5
     e.tick()
@@ -206,7 +206,7 @@ def test_lock_is_quiet_other_user_is_default(tmp_path):
     e.tick()
     clock[0] += Engine.RESUME_GRACE_SEC + 0.1
     e.tick()
-    assert e.applied == "game" and not e.paused
+    assert e.applied == "max" and not e.paused
 
 
 def test_other_user_directly_is_default(tmp_path):

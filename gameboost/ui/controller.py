@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 
@@ -127,32 +126,16 @@ class Controller(QObject):
         self.store.add_exclusion(proc_name)
 
     # --- кнопки «+» и «−» на главной ---
-    def add_running(self, proc_name: str, exe: str, title: str, profile: str = "full") -> Game:
+    def add_running(self, proc_name: str, exe: str, title: str) -> Game:
         """Добавить запущенную программу как игру и сразу применить режим."""
         if exe:
             g = scanner.game_from_exe(exe, title)
         else:                              # путь скрыт (античит): сопоставляем по имени процесса
             g = Game(id=make_id(proc_name), name=title, exes=[proc_name], source="manual")
         self.store.add_game(g)
-        self.store.set_profile(g.id, profile)
         self.games_changed.emit()
         self.engine.refresh_now()
         return g
-
-    def mark_light(self, proc_name: str, exe: str, title: str) -> bool:
-        """«Лёгкая игра»: энергосбережение, но CPU без лимита. True, если игра уже была в списке."""
-        existed = bool(self.store.set_profile_by_exe(proc_name, "light"))
-        self.store.remove_exclusion(proc_name)
-        if not existed:
-            self.add_running(proc_name, exe, title, "light")
-        self.games_changed.emit()
-        self.engine.refresh_now()
-        return existed
-
-    def set_profile(self, gid: str, profile: str):
-        self.store.set_profile(gid, profile)
-        self.games_changed.emit()
-        self.engine.refresh_now()
 
     def ignore_process(self, proc_name: str) -> list[str]:
         """«Не игра»: убрать из списка игр, добавить в исключения, снять режим. Возвращает убранные игры."""

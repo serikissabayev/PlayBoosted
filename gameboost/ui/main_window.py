@@ -6,12 +6,14 @@ import sys
 import time
 
 from PySide6.QtCore import Signal, QFileInfo, Qt, QTimer
+from PySide6.QtGui import QActionGroup, QCursor
 from PySide6.QtWidgets import (QScrollArea, QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow,
                              QMenu, QMessageBox, QPushButton, QStackedWidget, QSystemTrayIcon,
                              QVBoxLayout, QWidget)
 
 from .. import i18n
-from ..config import data_dir
+from ..config import MODE_MAX, MODES, data_dir
+from ..engine import Engine
 from ..i18n import tr
 from . import icons
 from . import pick_dialog as dlg
@@ -126,7 +128,7 @@ class MainWindow(QMainWindow):
                 (tr("Игры"), tr("Список игр: сканирование, ручное добавление"), self.games),
                 (tr("Мышь"), tr("Антидребезг кнопок мыши"), self.mousep),
                 (tr("Монитор"), tr("Температура, частоты и потребление GPU, CPU и батареи"), self.monitor),
-                (tr("Исключения"), tr("Лёгкие игры и программы, которые не считаются играми"), self.excl),
+                (tr("Исключения"), tr("Программы, которые не считаются играми"), self.excl),
                 (tr("Настройки"), tr("Лимиты процессора, определение игр, автозапуск, язык"), self.settings))):
             b = QPushButton(text)
             b.setObjectName("nav")
@@ -242,7 +244,8 @@ class MainWindow(QMainWindow):
         aurora = kind == "aurora"
         glass = backdrop.glass_active(kind)
         QApplication.instance().setStyleSheet(
-            stylesheet(name, icons.write_check_png(str(data_dir() / 'check.png')), glass, solid_popup=aurora))
+            stylesheet(name, icons.write_check_png(str(data_dir() / 'check.png')), glass, solid_popup=aurora,
+                       arrows=icons.write_arrow_pngs(str(data_dir()), name)))
         self.root.set_style(aurora, name)
         backdrop.apply(self, name == "dark", "off" if aurora else kind)
         if aurora:
@@ -263,8 +266,11 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ трей
     def _make_tray(self):
-        self.tray = QSystemTrayIcon(icons.mode_icon("quiet"), self)
+        self.tray = QSystemTrayIcon(icons.mode_icon(self.store.settings.mode), self)
         self._tray_menu = QMenu()
+        self._tray_timer = QTimer(self)
+        self._tray_timer.setSingleShot(True)
+        self._tray_timer.timeout.connect(self._show_tray_menu)
         self.tray.setContextMenu(self._tray_menu)
         self._fill_tray_menu()
         self.tray.activated.connect(self._tray_click)
@@ -275,24 +281,42 @@ class MainWindow(QMainWindow):
             return
         menu = self._tray_menu
         menu.clear()
-        menu.addAction(tr("Открыть PlayBoosted"), self.show_window)
-        menu.addSeparator()
+        group = QActionGroup(menu)
         self._mode_actions = {}
-        for key, text in (("auto", tr("Авто")), ("game", tr("Игровой (принудительно)")),
-                          ("quiet", tr("Тихий (принудительно)"))):
-            a = menu.addAction(text)
+        for key in MODES:
+            a = menu.addAction(Engine.MODE_NAMES()[key])
             a.setCheckable(True)
-            a.triggered.connect(lambda _=False, k=key: self.ctl.engine.set_mode(k))
+            group.addAction(a)
+            a.triggered.connect(lambda _=False, k=key: self._tray_mode(k))
             self._mode_actions[key] = a
         menu.addSeparator()
         menu.addAction(tr("Выход"), self.quit_app)
+        self._last_tray = None
+
+    def _tray_mode(self, mode: str):
+        self.ctl.engine.set_mode(mode)
+        self.refresh()
+
+    TRAY_CLICK_MS = 250                          # ждём, не второй ли это щелчок двойного
 
     def _tray_click(self, reason):
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
-            if self.isVisible() and not self.isMinimized():
-                self.hide()
-            else:
-                self.show_window()
+        """Щелчок открывает меню режимов, двойной щелчок — окно."""
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick or (
+                reason == QSystemTrayIcon.ActivationReason.Trigger and self._tray_menu_is_native()):
+            self._tray_timer.stop()
+            self._tray_menu.hide()
+            self.show_window()
+        elif reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self._tray_timer.start(self.TRAY_CLICK_MS)
+
+    @staticmethod
+    def _tray_menu_is_native() -> bool:
+        """Ubuntu (GNOME): меню по щелчку открывает сама панель, а нам сообщает только о двойном."""
+        return sys.platform.startswith("linux") and "gnome" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+
+    def _show_tray_menu(self):
+        self._tray_menu.popup(QCursor.pos())
+        self._tray_menu.activateWindow()         # иначе меню не закроется щелчком мимо него
 
     def show_window(self):
         self.showNormal()
@@ -336,7 +360,7 @@ class MainWindow(QMainWindow):
             m.dirty, m._saved_at = False, time.time()
             self.store.save()
         mode = snap["effective"]
-        word = {"game": tr("Игровой"), "light": tr("Лёгкий")}.get(mode, tr("Тихий"))
+        word = Engine.MODE_NAMES()[mode]
         self.side_title.setText(word if snap["power_ok"] else tr("Ошибка питания"))
         self.side_sub.setText(snap["profile"].split(" · ")[0] + (
             "\n" + tr("Игр запущено: {n}", n=len(snap["tracked"])) if snap["tracked"] else ""))
@@ -345,9 +369,9 @@ class MainWindow(QMainWindow):
             self._last_tray = key
             self.tray.setIcon(icons.mode_icon(mode, snap["power_ok"]))
             names = ", ".join(t["label"] for t in snap["tracked"]) or tr("нет игр")
-            self.tray.setToolTip(tr("PlayBoosted: режим «{mode}»", mode=word.lower()) + "\n" + names)
+            self.tray.setToolTip(tr("PlayBoosted: режим «{mode}»", mode=word) + "\n" + names)
             for k, a in self._mode_actions.items():
-                a.setChecked(k == snap["setting"])
+                a.setChecked(k == mode)
         self._update_overlay(snap, force_hide=bool(snap.get("paused")))   # пауза: оверлей и PresentMon выключены
         need_admin = snap["oc"]["error"] == "admin" or (snap.get("fan") or {}).get("error") == "admin"
         if need_admin and not getattr(self, "_admin_asked", False):
@@ -359,11 +383,8 @@ class MainWindow(QMainWindow):
             else:
                 self._ask_unknown(ev)
         eng = self.ctl.engine
-        eng.fps_source = lambda: (self._fps.current() if self._fps is not None else None)
         while eng.smart_notes:
             self._smart_note(eng.smart_notes.popleft())
-        from .. import smart as smartmod
-        eng.refresh_hz = smartmod.refresh_rate()
 
     def _hotkey_fired(self, name: str):
         if name == "overlay":
@@ -393,8 +414,8 @@ class MainWindow(QMainWindow):
         new = max(0, min(self.HOTKEY_MAX_LEVEL, cur + (1 if delta > 0 else -1)))
         if new == cur == 0:
             return self._banner(tr("РАЗГОН ВЫКЛ"), OFF_COLOR)
-        if new > 0 and self.store.settings.mode != "game":
-            eng.set_mode("game")                     # разгон сам включает режим «Игра»
+        if new > 0 and (self.store.settings.mode != MODE_MAX or eng.override not in (None, MODE_MAX)):
+            eng.set_mode(MODE_MAX)                   # разгон сам включает максимальный режим
         if new != cur:
             eng.set_oc_level(new)
         oc = eng.snapshot()["oc"]
@@ -502,23 +523,17 @@ class MainWindow(QMainWindow):
             sens = self._sensors_bg = Sensors()
         show = self.store.settings.overlay
         sens.interval = 1.0 if show else 3.0
-        sens.gpu_enabled = show or bool(snap["tracked"]) or snap["setting"] == "game"   # без игры не будим дискретную GPU
+        sens.gpu_enabled = show or bool(snap["tracked"]) or snap["setting"] == MODE_MAX   # без игры не будим дискретную GPU
         if not sens.running:
             sens.start()
         d = sens.data or {}
         if d.get("ts") and d["ts"] != getattr(self, "_energy_ts", None):
             self._energy_ts = d["ts"]
             self.ctl.energy.add_sample(d)
-        sm = snap.get("smart") or {}
-        cap_pid = sm.get("light_pid") if sm.get("clock_cap") else None
         if not show:
             if self._overlay is not None:
                 self._overlay.hide()
-            if cap_pid and sys.platform == "win32":     # лёгкая игра с ограничением частоты: кадры нужны и без оверлея
-                if self._fps is None:
-                    self._fps = fpsmod.FpsMeter()
-                self._fps.start(cap_pid)
-            elif self._fps is not None:
+            if self._fps is not None:
                 self._fps.stop()
             return
         if self._overlay is None:
@@ -650,7 +665,7 @@ class MainWindow(QMainWindow):
         self._asking = True
         if self.tray:
             self.tray.showMessage(tr("Похоже, это игра"),
-                                  tr("{proc} сильно грузит GPU. Включён игровой режим.", proc=ev["proc"]),
+                                  tr("{proc} сильно грузит GPU. Включена максимальная производительность.", proc=ev["proc"]),
                                   QSystemTrayIcon.MessageIcon.Information, 5000)
         box = QMessageBox(self)
         box.setWindowTitle(tr("PlayBoosted: найдена игра"))
@@ -659,7 +674,6 @@ class MainWindow(QMainWindow):
                        "Это игра? Если да, добавлю в список, и режим будет включаться сразу при запуске.",
                        name=ev["name"], proc=ev["proc"]))
         add = box.addButton(tr("Это игра, добавить"), QMessageBox.ButtonRole.AcceptRole)
-        light = box.addButton(tr("Лёгкая игра"), QMessageBox.ButtonRole.ActionRole)
         no = box.addButton(tr("Не игра, исключить"), QMessageBox.ButtonRole.DestructiveRole)
         box.addButton(tr("Позже"), QMessageBox.ButtonRole.RejectRole)
 
@@ -669,9 +683,6 @@ class MainWindow(QMainWindow):
             if clicked is add and ev.get("exe"):
                 self.ctl.add_exe(ev["exe"], ev["name"])
                 self.toast(tr("Добавлено: {name}", name=ev["name"]))
-            elif clicked is light:
-                self.ctl.mark_light(ev["proc"], ev.get("exe") or "", ev["name"])
-                self.toast(tr("{name}: лёгкая игра (энергосбережение, CPU без лимита)", name=ev["name"]))
             elif clicked is no:
                 self.ctl.ignore_process(ev["proc"])
                 self.toast(tr("{name} добавлен в исключения", name=ev["proc"]))

@@ -281,7 +281,7 @@ def test_engine_oc_through_helper(monkeypatch, tmp_path):
     monkeypatch.setattr(gpuoc.sys, "platform", "linux")
     monkeypatch.setattr(gpuoc.atexit, "register", lambda f: None)
     store = Store(tmp_path / "cfg")
-    store.settings.mode = "game"
+    store.settings.mode = "max"
     from gameboost.gpu import FakeGpuMonitor
     eng = Engine(store, DryRunPower(), FakeGpuMonitor(), lister=lambda: [], oc=gpuoc.create_oc(),
                  state_file=tmp_path / "st.json")
@@ -290,7 +290,7 @@ def test_engine_oc_through_helper(monkeypatch, tmp_path):
     snap = eng.snapshot()
     assert snap["oc"]["error"] == "" and snap["oc"]["applied"] == 2 and drv_root.cur == 150
     drv_user.cur = drv_root.cur
-    eng.set_mode("quiet")
+    eng.set_mode("saver")
     eng.tick()
     assert drv_root.cur == 0 and eng.snapshot()["oc"]["applied"] == 0
 
@@ -335,7 +335,7 @@ class _FlakyOC:
         return 60
 
 
-def _engine_with(oc, tmp_path, mode="game"):
+def _engine_with(oc, tmp_path, mode="max"):
     from gameboost.config import Store
     from gameboost.engine import Engine
     from gameboost.gpu import FakeGpuMonitor
@@ -370,7 +370,7 @@ def test_foreign_offset_is_left_alone(tmp_path):
     """Смещение поставила другая программа (MSI Afterburner): не снимаем, не паникуем, один раз пишем в журнал."""
     oc = _FlakyOC(fail_resets=0)
     oc.cur = 300
-    eng = _engine_with(oc, tmp_path, mode="quiet")
+    eng = _engine_with(oc, tmp_path, mode="saver")
     eng.tick(); eng.tick()
     snap = eng.snapshot()["oc"]
     assert oc.cur == 300 and oc.resets == 0 and snap["error"] == "" and snap["actual"] == 300
@@ -387,7 +387,7 @@ def test_own_overclock_removed_after_crash(tmp_path):
     assert oc.cur == 150 and eng.store.settings.oc_dirty is True
     del eng                                               # «падение»: без shutdown
     oc.fail = 1
-    eng2 = _engine_with(oc, tmp_path, mode="quiet")
+    eng2 = _engine_with(oc, tmp_path, mode="saver")
     eng2.tick()
     assert oc.cur == 150 and eng2.snapshot()["oc"]["error"] == "stuck"
     eng2.tick()
@@ -401,7 +401,7 @@ def test_leaving_game_mode_removes_overclock_verified(tmp_path):
     eng.set_oc_level(2)
     assert oc.cur == 150
     oc.fail = 1
-    eng.set_mode("quiet")
+    eng.set_mode("saver")
     eng.tick()
     eng.tick()
     assert oc.cur == 0 and eng.snapshot()["oc"]["applied"] == 0

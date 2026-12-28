@@ -97,7 +97,7 @@ def test_store_roundtrip_and_hidden(tmp_path):
     assert s.merge_scan([g]) == (0, 0)        # удалённую скан не возвращает
     s.add_game(g)                              # а ручное добавление возвращает
     s2 = Store(tmp_path)
-    assert "a1" in s2.games and s2.settings.quiet_cpu_ac == 30
+    assert "a1" in s2.games and s2.settings.cpu_ac == 100
 
 
 def test_adding_game_removes_its_exclusion(tmp_path):
@@ -111,7 +111,7 @@ def test_store_survives_corrupt_files(tmp_path):
     (tmp_path / "settings.json").write_text("{not json")
     (tmp_path / "games.json").write_text("42")
     s = Store(tmp_path)
-    assert s.settings.mode == "auto" and s.games == {}
+    assert s.settings.mode == "balanced" and s.games == {}
 
 
 def test_settings_migrated_from_old_gameboost_folder(tmp_path, monkeypatch):
@@ -132,3 +132,20 @@ def test_old_mica_setting_migrated_to_aurora(tmp_path):
     assert st.settings.backdrop == "aurora" and st.settings.ui_ver == 3
     st.settings.backdrop = "mica"; st.save()
     assert Store(tmp_path).settings.backdrop == "mica"       # осознанный выбор больше не трогаем
+
+
+def test_settings_of_old_version_are_migrated(tmp_path):
+    """Старые «Авто / Игра / Тихий» и лимит 30% не должны пережить обновление; пометки лёгких игр просто пропадают."""
+    import json
+    for old, new in (("auto", "saver"), ("quiet", "saver"), ("game", "max"), ("ерунда", "balanced")):
+        (tmp_path / "settings.json").write_text(json.dumps(
+            {"mode": old, "quiet_cpu_ac": 30, "quiet_cpu_dc": 30, "game_cpu_ac": 80, "theme": "dark"}), encoding="utf-8")
+        (tmp_path / "games.json").write_text(json.dumps(
+            [{"id": "m", "name": "Minecraft", "exes": ["javaw.exe"], "profile": "light", "profile_by": "smart",
+              "smart_class": "light", "oc_level": 2}]), encoding="utf-8")
+        st = Store(tmp_path)
+        assert st.settings.mode == new and st.settings.theme == "dark"
+        assert (st.settings.cpu_ac, st.settings.cpu_dc) == (100, 100)
+        assert st.games["m"].oc_level == 2 and not hasattr(st.games["m"], "profile")
+        st.save()
+        assert "quiet_cpu_ac" not in (tmp_path / "settings.json").read_text(encoding="utf-8")

@@ -130,7 +130,7 @@ def _eng(tmp_path, fan, temps=(50, 60), t=None):
 def test_engine_fan_levels_any_mode_and_auto_on_exit(tmp_path):
     f = FakeFan()
     e, _, _ = _eng(tmp_path, f)
-    assert e.store.settings.mode != "game"
+    assert e.store.settings.mode != "max"
     e.set_fan_level(3)                                  # кулер работает в любом режиме
     snap = e.snapshot()["fan"]
     assert f.cur == 3 and snap["applied"] == 3 and snap["level"] == 3 and snap["rpm"] == [4000]

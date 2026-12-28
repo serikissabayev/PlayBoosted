@@ -77,40 +77,12 @@ def test_unknown_game_dialog_add_and_exclude(ui, tmp_path):
     assert ctl.store.is_excluded("blk.exe")
 
 
-def test_mode_buttons_drive_engine(ui):
-    app, win, ctl, procs, eng = ui
-    win.home.seg_buttons["quiet"].click()
-    assert eng.store.settings.mode == "quiet" and eng.applied == "quiet"
-    win.home.seg_buttons["auto"].click()
-    eng.tick()
-    assert eng.applied == "game"
-    win.refresh()
-    assert "Игровой" in win.home.title.text()
-
-
-def test_settings_persist_and_reapply(ui):
-    app, win, ctl, procs, eng = ui
-    s = win.settings
-    spins = s.findChildren(__import__("PySide6.QtWidgets", fromlist=["QSpinBox"]).QSpinBox)
-    spins[0].setValue(45)
-    assert ctl.store.settings.quiet_cpu_ac == 45
-    from gameboost.config import Store
-    assert Store(ctl.store.dir).settings.quiet_cpu_ac == 45
-
-
 def test_theme_toggle(ui):
     app, win, ctl, procs, eng = ui
     win._toggle_theme()
     assert ctl.store.settings.theme == "dark"
     win._toggle_theme()
     assert ctl.store.settings.theme == "light"
-
-
-def test_tray_builds(ui):
-    app, win, ctl, procs, eng = ui
-    win._make_tray()
-    win.refresh()
-    assert win.tray is not None
 
 
 def test_exclusions_page(ui):
@@ -200,7 +172,7 @@ def _click(row, objname):
      if b.objectName() == objname][0].click()
 
 
-def test_running_panel_game_light_ignore_reset(ui, monkeypatch):
+def test_running_panel_game_ignore_reset(ui, monkeypatch):
     app, win, ctl, procs, eng = ui
     from gameboost.procs import ProcInfo
     from gameboost.ui import pick_dialog as dlg
@@ -211,9 +183,9 @@ def test_running_panel_game_light_ignore_reset(ui, monkeypatch):
     _click(_row(win, "mystery.exe"), "actGame")
     assert any(g.name == "mystery" for g in ctl.store.games.values())
     eng.tick()
-    assert eng.snapshot()["effective"] == "game"
-    _click(_row(win, "minecraft.exe"), "actLight")
-    assert [g for g in ctl.store.games.values() if g.name == "minecraft"][0].profile == "light"
+    assert eng.snapshot()["effective"] == "max"
+    _click(_row(win, "minecraft.exe"), "actGame")
+    assert any(g.name == "minecraft" for g in ctl.store.games.values())
     _click(_row(win, "browserx.exe"), "actIgnore")
     assert ctl.store.is_excluded("browserx.exe")
     # «Вернуть» отменяет выбор
@@ -221,14 +193,6 @@ def test_running_panel_game_light_ignore_reset(ui, monkeypatch):
     assert not ctl.store.is_excluded("browserx.exe")
     _click(_row(win, "minecraft.exe"), "actReset")          # добавлена вручную, значит убирается из списка
     assert not any(g.name == "minecraft" for g in ctl.store.games.values())
-
-
-def test_buttons_for_states():
-    from gameboost.ui.running_panel import buttons_for
-    assert buttons_for("none", False) == ["game", "light", "ignore"]
-    assert buttons_for("ignored", False) == ["reset"]
-    assert "reset" not in buttons_for("full", False) and "reset" in buttons_for("full", True)
-    assert buttons_for("light", False) == ["game", "ignore", "reset"]
 
 
 def test_language_switch_live(ui):
@@ -246,7 +210,7 @@ def test_instant_tooltip(ui):
     from PySide6.QtCore import QEvent
     from gameboost.ui.fasttip import InstantTips
     f = InstantTips(delay_ms=10_000)
-    btn = win.home.seg_buttons['game']
+    btn = win.home.seg_buttons['max']
     f.eventFilter(btn, QEvent(QEvent.Type.Enter))
     assert f._target is btn and f._timer.isActive()
     f.eventFilter(btn, QEvent(QEvent.Type.Leave))
@@ -304,7 +268,7 @@ def test_tooltips_setting(ui):
     s = ctl.store.settings
     assert s.tooltips is True
     f = InstantTips(delay_ms=10_000, enabled=lambda: s.tooltips)
-    btn = win.home.seg_buttons['game']
+    btn = win.home.seg_buttons['max']
     assert f.eventFilter(btn, QEvent(QEvent.Type.ToolTip)) is True
     f.eventFilter(btn, QEvent(QEvent.Type.Enter))
     assert f._timer.isActive()
@@ -330,12 +294,12 @@ def test_oc_hotkeys_step_and_banner(ui):
         def temperature(self): return 60
     eng.oc = OC()
     s = ctl.store.settings
-    eng.set_mode("auto")
+    eng.set_mode("balanced")
     seen = []
-    for want in (1, 2, 3):                                 # из «Авто» хоткей сам включает «Игра», без вопросов
+    for want in (1, 2, 3):                                 # хоткей сам включает максимальный режим, без вопросов
         win._hotkey_fired("oc_up")
         b = win._oc_banner
-        assert s.mode == "game"
+        assert s.mode == "max"
         o = eng.snapshot()["oc"]
         assert o["applied"] == want and b._color == COLORS[want - 1] and b.isVisible()
         seen.append(b._text)
@@ -459,3 +423,77 @@ def test_topmost_is_noop_off_windows():
     from PySide6.QtWidgets import QWidget
     w = QWidget()
     assert topmost.prepare(w) is False and topmost.raise_top(w) is False and topmost.exclusive_fullscreen() is False
+
+
+# ---------------------------------------------------------------- три режима питания
+def test_mode_buttons_drive_engine(ui):
+    app, win, ctl, procs, eng = ui
+    h = win.home
+    assert [b.text() for b in h.seg_buttons.values()] == ["Экономный", "Сбалансированный", "Максимальная производительность"]
+    win.refresh()
+    assert h.seg_buttons["max"].isChecked() and h.title.text() == "Максимальная производительность"     # идёт игра
+    assert "вернётся режим «Сбалансированный»" in h.games_line.text()
+    for key in ("saver", "balanced", "max"):
+        h.seg_buttons[key].click()
+        assert eng.store.settings.mode == key and eng.applied == key
+        win.refresh()
+        assert h.title.text() == h.seg_buttons[key].text() == win.side_title.text() and h.seg_buttons[key].isChecked()
+
+
+def test_tray_menu_has_three_modes_and_exit(ui, monkeypatch):
+    from PySide6.QtWidgets import QSystemTrayIcon
+    app, win, ctl, procs, eng = ui
+    win._make_tray()
+    win.refresh()
+    acts = win._tray_menu.actions()
+    assert [a.text() for a in acts if not a.isSeparator()] == [
+        "Экономный", "Сбалансированный", "Максимальная производительность", "Выход"]
+    assert win._mode_actions["max"].isChecked()
+    win._mode_actions["saver"].trigger()
+    assert eng.applied == "saver" and win._mode_actions["saver"].isChecked()
+    assert not win._mode_actions["max"].isChecked()
+    shown = []
+    monkeypatch.setattr(win, "_show_tray_menu", lambda: shown.append(1))
+    win._tray_timer.timeout.disconnect()
+    win._tray_timer.timeout.connect(win._show_tray_menu)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    R = QSystemTrayIcon.ActivationReason
+    win._tray_click(R.Trigger)
+    assert pump(app, lambda: shown) and shown == [1]       # один щелчок — меню
+    win.hide()
+    win._tray_click(R.Trigger)
+    win._tray_click(R.DoubleClick)                         # двойной — окно, меню не выскакивает
+    assert win.isVisible() and not win._tray_timer.isActive() and shown == [1]
+
+
+def test_cpu_limit_fields_have_working_arrows(ui):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QSpinBox, QStyle, QStyleOptionSpinBox
+    app, win, ctl, procs, eng = ui
+    win._goto(5)
+    app.processEvents()
+    spins = [w for w in win.settings.findChildren(QSpinBox) if w.objectName() == "cpuSpin"]
+    assert len(spins) == 2 and [w.value() for w in spins] == [100, 100]
+    w = spins[0]
+
+    def press(sub):
+        o = QStyleOptionSpinBox()
+        w.initStyleOption(o)
+        rc = w.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, o, sub, w)
+        assert rc.width() >= 20 and rc.height() >= 12
+        QTest.mouseClick(w, Qt.MouseButton.LeftButton, pos=QPoint(rc.center()))
+    down, up = QStyle.SubControl.SC_SpinBoxDown, QStyle.SubControl.SC_SpinBoxUp
+    press(down); press(down); press(up)
+    assert w.value() == 99 and ctl.store.settings.cpu_ac == 99
+    spins[1].setValue(45)
+    from gameboost.config import Store
+    assert Store(ctl.store.dir).settings.cpu_dc == 45
+    assert pump(app, lambda: (eng.power.history[-1].cpu_ac, eng.power.history[-1].cpu_dc) == (99, 45))
+
+
+def test_buttons_for_states():
+    from gameboost.ui.running_panel import buttons_for
+    assert buttons_for("none", False) == ["game", "ignore"]
+    assert buttons_for("ignored", False) == ["reset"]
+    assert buttons_for("game", False) == ["ignore"] and buttons_for("game", True) == ["ignore", "reset"]

@@ -1,8 +1,6 @@
 """Умный режим: всё решает сама программа; выключенный умный режим = прежнее поведение."""
 from __future__ import annotations
 
-import pytest
-
 from gameboost import fan as fanmod
 from gameboost import smart as smartmod
 from gameboost.config import Game, Store
@@ -15,7 +13,7 @@ class OC:
     available, vendor, name = True, "NVIDIA", "Fake RTX"
 
     def __init__(self):
-        self.cur, self.temp, self.power, self.cap, self.caps = 0, 60, 0.8, 0, []
+        self.cur, self.temp, self.cap, self.caps = 0, 60, 0, []
 
     def apply(self, pct):
         self.cur = int(pct) * 30
@@ -30,12 +28,6 @@ class OC:
 
     def temperature(self):
         return self.temp
-
-    def power_ratio(self):
-        return self.power
-
-    def process_vram_mb(self):
-        return {}
 
     def set_clock_cap(self, pct):
         self.cap = pct
@@ -109,7 +101,7 @@ def test_smart_off_is_old_behaviour(tmp_path):
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick(n=3)
     snap = env.e.snapshot()
-    assert snap["effective"] == "game" and snap["oc"]["applied"] == 0      # в «Авто» разгона нет, батарея не важна
+    assert snap["effective"] == "max" and snap["oc"]["applied"] == 0      # в «Авто» разгона нет, батарея не важна
     assert env.oc.caps == [] and env.fan.cur == 0
     env.oc.temp = 85
     env.tick(n=3)
@@ -128,7 +120,7 @@ def test_per_game_overclock_in_auto(tmp_path):
     env.tick()
     assert env.e.snapshot()["oc"]["applied"] == 0
     env.e.set_oc_level(2)                              # повернул ручку во время игры в «Авто»
-    assert env.store.settings.mode == "auto" and env.store.games["g1"].oc_level == 2
+    assert env.store.settings.mode == "balanced" and env.store.games["g1"].oc_level == 2
     env.tick()
     assert env.e.snapshot()["oc"]["applied"] == 2 and env.oc.cur == 150
     env.stop(10)
@@ -210,80 +202,66 @@ def test_low_battery(tmp_path):
     env.store.games["g1"].oc_level = 2
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick()
-    assert env.e.applied == "game" and env.oc.cur == 150
+    assert env.e.applied == "max" and env.oc.cur == 150
     env.bat = (False, 15)
     env.tick()
-    assert env.e.applied == "light" and env.oc.cur == 0 and env.e.snapshot()["smart"]["battery_low"]
+    assert env.e.applied == "balanced" and env.oc.cur == 0 and env.e.snapshot()["smart"]["battery_low"]
     env.bat = (True, 16)
     env.tick()
-    assert env.e.applied == "game" and env.oc.cur == 150
+    assert env.e.applied == "max" and env.oc.cur == 150
 
 
-# ------------------------------------------------------------------ лёгкие игры
-def test_known_light_game_is_quiet_and_capped(tmp_path):
-    env = Env(tmp_path, games=[_game("rb", "Roblox", r"C:\Users\a\AppData\Local\Roblox\Versions\v1\RobloxPlayerBeta.exe")])
-    env.run(10, r"C:\Users\a\AppData\Local\Roblox\Versions\v1\RobloxPlayerBeta.exe")
-    env.tick(n=2)
-    g = env.store.games["rb"]
-    assert g.smart_class == "light" and g.profile == "light" and g.profile_by == "smart"
-    assert env.e.applied == "light" and env.oc.cap == smartmod.CAP_START
-    env.e.fps_source = lambda: 90.0                    # кадров меньше частоты экрана — отпускаем частоту
-    env.e.refresh_hz = 144
-    env.tick(sec=11)
-    assert env.oc.cap == smartmod.CAP_START + smartmod.CAP_STEP
-    env.e.fps_source = lambda: 400.0                   # кадров с огромным запасом — зажимаем сильнее
-    env.tick(sec=11, n=3)
-    assert env.oc.cap == smartmod.CAP_MIN
-    env.stop(10)
-    env.tick(n=5)
-    assert env.oc.cap == 0 and env.store.settings.clock_dirty is False
+def test_low_battery_overrides_only_older_choice(tmp_path):
+    env = Env(tmp_path, games=[_game()])
+    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.tick()
+    env.e.set_mode("max")
+    env.bat = (False, 19)
+    env.tick()
+    assert env.e.applied == "balanced"                 # максимум выбрали раньше, чем села батарея
+    env.e.set_mode("max")
+    env.tick(n=10)
+    assert env.e.applied == "max" and env.oc.cur == 0  # а это уже осознанно; разгона от севшей батареи нет
+    env.e.set_mode("saver")
+    env.tick(n=10)
+    assert env.e.applied == "saver"
 
 
-def test_minecraft_java_by_folder_and_competitive_never_light():
-    assert smartmod.known_class(r"C:\Users\a\AppData\Roaming\.minecraft\runtime\bin\javaw.exe") == "light"
-    assert smartmod.known_class(r"C:\Program Files\Java\bin\javaw.exe") == ""
-    assert smartmod.known_class(r"C:\Games\osu!\osu!.exe") == "competitive"
-    assert smartmod.known_class("", "cs2.exe") == "competitive"
-
-
-@pytest.mark.parametrize("power,vram,want", [
-    (0.30, 1200, "light"), (0.80, 1200, "heavy"), (0.30, 6000, "heavy"), (0.52, 3000, ""), (None, 800, "")])
-def test_observation_verdict(power, vram, want):
-    o = smartmod.Observation(0)
-    for i in range(40):
-        o.add(i * 2.0, power, vram)
-    assert o.ready(100) and o.verdict() == want or (power is None and o.verdict() == want)
-
-
-def test_unknown_game_measured_light(tmp_path):
-    env = Env(tmp_path, games=[_game("ind", "Indie", r"C:\Games\indie\indie.exe")])
-    env.oc.power = 0.25
-    env.run(10, r"C:\Games\indie\indie.exe")
-    env.tick(n=20)
-    assert env.store.games["ind"].smart_class == ""    # первые 90 секунд только смотрим
-    env.tick(sec=5, n=15)
-    g = env.store.games["ind"]
-    assert g.smart_class == "light" and g.profile == "light"
-    assert any("лёгкая" in n["text"] or "light game" in n["text"] for n in env.e.smart_notes)
-
-
-def test_user_profile_choice_wins(tmp_path):
-    env = Env(tmp_path, games=[_game("rb", "Roblox", r"C:\R\RobloxPlayerBeta.exe")])
-    env.store.set_profile("rb", "full")                # человек сам сказал «полная»
-    env.run(10, r"C:\R\RobloxPlayerBeta.exe")
+def test_low_battery_without_game_keeps_chosen_mode(tmp_path):
+    env = Env(tmp_path)
+    env.bat = (False, 10)
+    env.e.set_mode("saver")
     env.tick(n=3)
-    assert env.store.games["rb"].profile == "full" and env.e.applied == "game" and env.oc.cap == 0
+    assert env.e.applied == "saver"
 
 
-def test_leave_game_alone(tmp_path):
-    env = Env(tmp_path, games=[_game("rb", "Roblox", r"C:\R\RobloxPlayerBeta.exe")])
-    env.run(10, r"C:\R\RobloxPlayerBeta.exe")
-    env.tick(n=2)
-    assert env.e.applied == "light" and env.oc.cap
-    assert env.e.leave_game_alone("rb") == "Roblox"
-    env.tick(n=2)
-    g = env.store.games["rb"]
-    assert g.smart_off and g.profile == "full" and env.e.applied == "game" and env.oc.cap == 0
+# ------------------------------------------------------------------ разгон и три режима
+def test_overclock_only_in_max(tmp_path):
+    env = Env(tmp_path, games=[_game()])
+    env.store.games["g1"].oc_level = 2
+    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.tick()
+    assert env.oc.cur == 150
+    env.e.set_mode("balanced")                         # увёл игру в другой режим — разгон снят
+    assert env.oc.cur == 0 and env.e.snapshot()["oc"]["level"] == 0
+    env.e.set_mode("max")
+    assert env.oc.cur == 150                           # вернул максимум — запомненный разгон вернулся
+    assert env.e.snapshot()["oc"]["level"] == 2
+
+
+def test_remembered_overclock_works_when_max_is_chosen(tmp_path):
+    env = Env(tmp_path, games=[_game()])
+    env.store.games["g1"].oc_level = 2
+    env.e.set_mode("max")
+    env.tick()
+    assert env.oc.cur == 0
+    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.tick()
+    assert env.oc.cur == 150
+    env.oc.temp = smartmod.STEP_DOWN_C                 # ступень ниже запоминается игре, а не режиму
+    env.tick()
+    env.tick()
+    assert env.e.oc_applied == 1 and env.store.settings.oc_level == 0
 
 
 # ------------------------------------------------------------------ кулер
@@ -305,20 +283,6 @@ def test_fan_boost_in_hot_game_only_when_auto(tmp_path):
 
 
 # ------------------------------------------------------------------ выход, пауза, выключение
-def test_shutdown_and_pause_remove_cap(tmp_path):
-    env = Env(tmp_path, games=[_game("rb", "Roblox", r"C:\R\RobloxPlayerBeta.exe")])
-    env.run(10, r"C:\R\RobloxPlayerBeta.exe")
-    env.tick(n=2)
-    assert env.oc.cap and env.store.settings.clock_dirty
-    env.e.set_smart(False)
-    assert env.oc.cap == 0
-    env.e.set_smart(True)
-    env.tick(n=2)
-    assert env.oc.cap
-    env.e.shutdown()
-    assert env.oc.cap == 0 and env.store.settings.clock_dirty is False
-
-
 def test_clock_cap_restored_after_crash(tmp_path):
     env = Env(tmp_path)
     env.store.settings.clock_dirty = True
@@ -350,7 +314,7 @@ def test_ui_smart_note_leave_button(ui):
     gid = next(iter(ctl.store.games))
     left = []
     eng.leave_game_alone = lambda g: left.append(g) or "X"
-    eng.smart_notes.append({"text": "X: лёгкая игра", "game_id": gid, "action": "leave"})
+    eng.smart_notes.append({"text": "X: разгон снижен", "game_id": gid, "action": "leave"})
     win.refresh()
     t = win._toast_label
     assert t.btn.isVisible()

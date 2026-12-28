@@ -11,6 +11,7 @@ def test_real_process_lifecycle(tmp_path):
     shutil.copy(shutil.which("sleep"), exe_copy)
     os.chmod(exe_copy, 0o755)
     store = Store(tmp_path / "cfg")
+    store.settings.mode = "saver"
     store.settings.release_delay_sec = 1
     store.add_game(Game(id=make_id(str(exe_copy)), name="FakeGame", exes=[str(exe_copy)]))
     power = DryRunPower()

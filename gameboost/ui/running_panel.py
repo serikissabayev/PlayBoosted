@@ -1,4 +1,4 @@
-"""Блок «Запущенные программы» на Главной: что считать игрой, лёгкой игрой или не игрой, в один клик."""
+"""Блок «Запущенные программы» на Главной: что считать игрой, а что нет, в один клик."""
 from __future__ import annotations
 
 import os
@@ -14,24 +14,22 @@ MAX_ROWS = 10
 
 
 def state_of(store, name: str) -> tuple[str, bool]:
-    """('ignored'|'full'|'light'|'none', есть ли игра, добавленная вручную)."""
+    """('ignored'|'game'|'none', есть ли игра, добавленная вручную)."""
     if store.is_excluded(name):
         return "ignored", False
     games = store.games_for_exe(name)
     if not games:
         return "none", False
     manual = any(g.source == "manual" for g in games)
-    return ("light" if all(g.profile == "light" for g in games) else "full"), manual
+    return "game", manual
 
 
 def buttons_for(state: str, manual: bool) -> list[str]:
     """Какие кнопки показать. reset («Вернуть») есть только там, где есть что отменять."""
     if state == "none":
-        return ["game", "light", "ignore"]
-    if state == "full":
-        return ["light", "ignore"] + (["reset"] if manual else [])
-    if state == "light":
-        return ["game", "ignore", "reset"]
+        return ["game", "ignore"]
+    if state == "game":
+        return ["ignore"] + (["reset"] if manual else [])
     return ["reset"]          # ignored
 
 
@@ -86,7 +84,7 @@ class Row(QFrame):
             return
         self._state = st
         state, manual = st
-        names = {"full": ("badgeGame", tr("игра")), "light": ("badgeLight", tr("лёгкая")),
+        names = {"game": ("badgeGame", tr("игра")),
                  "ignored": ("badgeIgnore", tr("игнорируется"))}
         if state in names:
             self.badge.setObjectName(names[state][0])
@@ -101,10 +99,8 @@ class Row(QFrame):
             if w:
                 w.deleteLater()
         specs = {
-            "game": ("actGame", tr("Игра"), tr("Полный игровой режим: максимальная производительность")),
-            "light": ("actLight", tr("Лёгкая игра"),
-                      tr("Minecraft, Roblox и подобные: энергосбережение, но процессор без лимита")),
-            "ignore": ("actIgnore", tr("Не игра"), tr("Программа никогда не включит игровой режим")),
+            "game": ("actGame", tr("Игра"), tr("При запуске сама включается максимальная производительность")),
+            "ignore": ("actIgnore", tr("Не игра"), tr("Программа никогда не включит максимальный режим")),
             "reset": ("actReset", tr("Вернуть"),
                       tr("Отменить выбор: программа снова определяется автоматически")),
         }
@@ -199,7 +195,7 @@ class RunningPanel(QWidget):
 
     def refresh(self, force: bool = False):
         entries = {e["key"]: e for e in self._entries()}
-        has_active_game = any(e["state"] in ("full", "light") for e in entries.values())
+        has_active_game = any(e["state"] == "game" for e in entries.values())
         if has_active_game and not self._had_active_game:
             self._set_expanded(False)
         self._had_active_game = has_active_game
@@ -248,20 +244,16 @@ class RunningPanel(QWidget):
         if key == "game":
             ctl.store.remove_exclusion(name)
             if ctl.store.games_for_exe(name):
-                ctl.store.set_profile_by_exe(name, "full")
                 ctl.games_changed.emit()
                 ctl.engine.refresh_now()
             else:
                 ctl.add_running(name, exe, stem)
             ctl.toast.emit(tr("Добавлено: {name}", name=stem))
-        elif key == "light":
-            ctl.mark_light(name, exe, stem)
-            ctl.toast.emit(tr("{name}: лёгкая игра (энергосбережение, CPU без лимита)", name=name))
         elif key == "ignore":
             if name.lower() in ("java.exe", "javaw.exe") and not dlg.confirm(
                     self, tr("Внимание"),
                     tr("{name} запускает много разных Java-программ, в том числе Minecraft. "
-                       "Игнорирование затронет их все. Лучше выбрать «Лёгкая игра». Продолжить?", name=name),
+                       "Игнорирование затронет их все. Продолжить?", name=name),
                     tr("Всё равно игнорировать"), tr("Отмена")):
                 return
             removed = [g.name for g in ctl.store.games_for_exe(name)]

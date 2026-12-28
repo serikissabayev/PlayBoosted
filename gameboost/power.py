@@ -44,6 +44,8 @@ class Profile:
 
 
 class PowerBackend:
+    verify_sec = 10.0        # как часто сверять режим с системой
+
     def apply(self, profile: Profile) -> tuple[bool, str]:
         raise NotImplementedError
 
@@ -118,6 +120,8 @@ def _run(args: list[str], timeout: int = 20) -> subprocess.CompletedProcess:
 
 
 class WindowsPower(PowerBackend):
+    verify_sec = 2.0         # здесь это быстрый вызов функции, а не запуск программы
+
     def __init__(self):
         self._powrprof = ctypes.WinDLL("powrprof.dll")  # type: ignore[attr-defined]
         self._overlay_ok = hasattr(self._powrprof, "PowerSetActiveOverlayScheme")

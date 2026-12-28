@@ -72,15 +72,15 @@ def test_oc_only_in_game_mode_and_reset(tmp_path):
     oc = FakeOC()
     eng = make_engine(tmp_path, oc)
     assert oc.calls == []                              # при старте чужую частоту не трогаем (своей метки нет)
-    eng.set_oc_level(2)                                 # режим авто: разгона нет
+    eng.set_oc_level(2)                                 # сбалансированный: разгона нет
     assert eng.snapshot()["oc"]["applied"] == 0 and oc.calls == []
-    eng.set_mode("game")
+    eng.set_mode("max")
     assert eng.snapshot()["oc"]["applied"] == 2 and oc.calls[-1] == 5
-    eng.set_mode("quiet")                               # вышли из «Игра» -> снят, ручка на OFF
+    eng.set_mode("saver")                               # вышли из максимального -> снят, ручка на OFF
     o = eng.snapshot()["oc"]
     assert o["applied"] == 0 and o["level"] == 0 and oc.calls[-1] == "reset"
     assert eng.store.settings.oc_level == 0
-    eng.set_mode("game")                                # обратно в «Игра»: разгон сам не возвращается
+    eng.set_mode("max")                                # обратно в максимальный: разгон сам не возвращается
     assert eng.snapshot()["oc"]["applied"] == 0
     eng.set_oc_level(2)
     assert eng.snapshot()["oc"]["applied"] == 2
@@ -91,12 +91,12 @@ def test_oc_only_in_game_mode_and_reset(tmp_path):
 def test_oc_critical_not_saved_and_admin_error(tmp_path):
     oc = FakeOC()
     eng = make_engine(tmp_path, oc)
-    eng.set_mode("game")
+    eng.set_mode("max")
     eng.set_oc_level(4)
     assert eng.snapshot()["oc"]["applied"] == 4 and oc.calls[-1] == 10
     assert eng.store.settings.oc_level == 3            # Critical на следующий запуск не переносится
     bad = make_engine(tmp_path / "b", FakeOC("admin"))
-    bad.set_mode("game")
+    bad.set_mode("max")
     bad.set_oc_level(1)
     o = bad.snapshot()["oc"]
     assert o["applied"] == 0 and o["error"] == "admin"
@@ -124,7 +124,7 @@ def test_overlay_bar_metrics():
 
 
 def test_knob_turn_switches_to_game_without_dialogs(tmp_path, monkeypatch):
-    """Ручка разгона активна в любом режиме; поворот сам включает «Игра». Диалог только для Critical."""
+    """Ручка разгона активна в любом режиме; поворот сам включает максимальный режим. Диалог только для Critical."""
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     from gameboost.ui import pick_dialog as dlg
@@ -136,18 +136,18 @@ def test_knob_turn_switches_to_game_without_dialogs(tmp_path, monkeypatch):
     monkeypatch.setattr(dlg, "confirm", lambda *a, **k: asked.append(a[1]) or False)
     win.refresh()
     h = win.home
-    eng.set_mode("auto")
+    eng.set_mode("balanced")
     win.refresh()
-    assert h.knob.is_active()                          # режим «Авто», а ручка всё равно доступна
+    assert h.knob.is_active()                          # сбалансированный, а ручка всё равно доступна
     h.knob.level_requested.emit(2)
-    assert asked == [] and eng.store.settings.mode == "game" and eng.snapshot()["oc"]["applied"] == 2
+    assert asked == [] and eng.store.settings.mode == "max" and eng.snapshot()["oc"]["applied"] == 2
     h.knob.level_requested.emit(4)                     # Critical: спрашиваем, отказ -> остаётся Medium
     assert len(asked) == 1 and eng.snapshot()["oc"]["applied"] == 2
     monkeypatch.setattr(dlg, "confirm", lambda *a, **k: True)
     h.knob.level_requested.emit(4)
     assert eng.snapshot()["oc"]["applied"] == 4
     h.knob.level_requested.emit(0)
-    assert eng.snapshot()["oc"]["applied"] == 0 and eng.store.settings.mode == "game"
+    assert eng.snapshot()["oc"]["applied"] == 0 and eng.store.settings.mode == "max"
     eng.shutdown()
     assert app is not None
 
@@ -191,7 +191,7 @@ def test_oc_removed_on_overheat(tmp_path):
     oc.temp = 70
     oc.temperature = lambda: oc.temp
     eng = make_engine(tmp_path, oc)
-    eng.set_mode("game")
+    eng.set_mode("max")
     eng.set_oc_level(3)
     assert eng.snapshot()["oc"]["applied"] == 3
     oc.temp = gpuoc.TEMP_LIMIT_C

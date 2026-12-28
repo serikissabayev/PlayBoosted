@@ -87,17 +87,21 @@ def make_id(key: str) -> str:
     return hashlib.sha1(key.lower().replace("/", "\\").encode("utf-8", "ignore")).hexdigest()[:12]
 
 
+# режимы питания, те же три, что в самой системе
+MODE_SAVER, MODE_BALANCED, MODE_MAX = "saver", "balanced", "max"
+MODES = (MODE_SAVER, MODE_BALANCED, MODE_MAX)
+OLD_MODES = {"auto": MODE_SAVER, "quiet": MODE_SAVER, "game": MODE_MAX}   # прошлые версии: Авто / Тихий / Игра
+
+
 @dataclass
 class Settings:
-    mode: str = "auto"                # auto | game | quiet
-    quiet_cpu_ac: int = 30            # лимит CPU в тихом режиме от сети, %
-    quiet_cpu_dc: int = 30            # то же от батареи
-    game_cpu_ac: int = 100
-    game_cpu_dc: int = 100
+    mode: str = MODE_BALANCED         # режим питания, выбранный человеком (в игре сам включается максимальный)
+    cpu_ac: int = 100                 # лимит процессора от сети, %: общий для всех режимов
+    cpu_dc: int = 100                 # то же от батареи
     poll_interval: float = 2.0        # период опроса, сек
     gpu_threshold: float = 25.0       # порог нагрузки 3D-движка GPU для процесса, %
     gpu_hold_sec: float = 8.0         # сколько держать порог, чтобы счесть процесс игрой
-    release_delay_sec: float = 6.0    # пауза после закрытия игры перед тихим режимом
+    release_delay_sec: float = 6.0    # пауза после закрытия игры перед возвратом режима
     live_detect: bool = True          # ловить неизвестные игры по нагрузке
     ask_unknown: bool = True          # спрашивать, добавить ли пойманную игру
     restore_on_exit: bool = True      # при выходе вернуть обычное питание
@@ -119,7 +123,7 @@ class Settings:
     fan_dirty: bool = False           # мы переключали кулер и ещё не вернули Авто (переживает падение программы)
     oc_dirty: bool = False            # мы ставили разгон и ещё не подтвердили его снятие (переживает падение программы)
     smart: bool = True                # «Умный режим»: программа решает сама (выключено = прежнее поведение)
-    clock_dirty: bool = False         # мы ограничивали частоту видеокарты и ещё не сняли (переживает падение)
+    clock_dirty: bool = False         # прошлая версия ограничила частоту видеокарты и не сняла: снимаем при запуске
     ui_ver: int = 0                   # версия оформления; 0 = файл от старой сборки
     # --- антидребезг мыши ---
     mouse_enabled: bool = False
@@ -141,10 +145,7 @@ class Game:
     source: str = "manual"            # steam | epic | gog | folder | manual
     api: str = ""
     enabled: bool = True
-    profile: str = "full"             # full: игровой режим; light: энергосбережение, но CPU без лимита
     # умный режим: что программа выучила про эту игру
-    profile_by: str = ""              # "" | user (выбрал человек, умный режим не трогает) | smart
-    smart_class: str = ""             # "" не решено | light | heavy
     smart_off: bool = False           # «Не трогай эту игру»: умный режим её не касается
     oc_level: int = -1                # запомненный разгон для игры: -1 нет, 0..3
     oc_ceiling: int = 4               # потолок разгона, который игра выдержала (снижается при нагреве и сбоях)
@@ -177,6 +178,9 @@ class Store:
             if self.settings.ui_ver < 3:            # прошлые сборки сохранили mica/acrylic: один раз переводим на встроенный градиент
                 self.settings.backdrop = "aurora"
                 self.settings.ui_ver = 3
+            self.settings.mode = OLD_MODES.get(self.settings.mode, self.settings.mode)
+            if self.settings.mode not in MODES:
+                self.settings.mode = MODE_BALANCED
             self.settings.oc_level = max(0, min(int(self.settings.oc_level or 0), 3))   # Critical не запоминаем
             self.games = {}
             raw_games = read_json(self.dir / "games.json", [])
@@ -206,8 +210,7 @@ class Store:
             old = self.games.get(game.id)
             if old:  # обновляем, но сохраняем выбор пользователя и то, что выучил умный режим
                 game.enabled = old.enabled
-                game.profile = old.profile
-                for f in ("profile_by", "smart_class", "smart_off", "oc_level", "oc_ceiling"):
+                for f in ("smart_off", "oc_level", "oc_ceiling"):
                     setattr(game, f, getattr(old, f))
                 if old.source == "manual":
                     game.source = "manual"
@@ -255,26 +258,6 @@ class Store:
             self.save()
         return new, upd
 
-    def set_profile(self, game_id: str, profile: str) -> None:
-        with self.lock:
-            if game_id in self.games and profile in ("full", "light"):
-                self.games[game_id].profile = profile
-                self.games[game_id].profile_by = "user"     # выбор человека умный режим больше не меняет
-                self.save()
-
-    def set_profile_by_exe(self, name: str, profile: str) -> list[str]:
-        n = name.lower()
-        done = []
-        with self.lock:
-            for g in self.games.values():
-                if any(win_basename(e).lower() == n for e in g.exes):
-                    g.profile = profile
-                    g.profile_by = "user"
-                    done.append(g.name)
-            if done:
-                self.save()
-        return done
-
     def games_with_exe(self, name: str) -> list[str]:
         """Названия игр, у которых среди exe есть процесс с таким именем."""
         n = name.lower()
@@ -301,7 +284,7 @@ class Store:
 
     def unlist_by_exe_name(self, name: str) -> list[str]:
         """«Вернуть»: добавленные вручную игры убираем из списка (без чёрного списка скана),
-        найденные сканом остаются, но снова становятся обычными (профиль full)."""
+        найденные сканом остаются."""
         n = name.lower()
         done = []
         with self.lock:
@@ -309,8 +292,6 @@ class Store:
                 if any(win_basename(e).lower() == n for e in g.exes):
                     if g.source == "manual":
                         del self.games[g.id]
-                    else:
-                        g.profile = "full"
                     done.append(g.name)
             if done:
                 self.save()
