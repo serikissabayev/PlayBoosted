@@ -70,7 +70,7 @@ jobs:
           $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
           Remove-Item "$env:APPDATA\PlayBoosted" -Recurse -Force -ErrorAction SilentlyContinue
           # previous version, installed the old way into the user's folder
-          git fetch -q --depth 1 origin windows-build
+          git fetch -q --depth 1 origin windows-build-1.0.0
           cmd /c "git show FETCH_HEAD:PlayBoosted-Setup.exe > old-setup.exe"
           Start-Process .\old-setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -Wait
           $old = "$env:LOCALAPPDATA\Programs\PlayBoosted\PlayBoosted.exe"

@@ -10,8 +10,9 @@ PlayBoosted — программа в трее для Windows 10/11 и Ubuntu. �
 
 - Версия: 1.1.0 (с одинаковым номером Ubuntu не видит обновления, поэтому номер теперь поднимать каждую сборку:
   `gameboost/config.py` и `installer/PlayBoosted.iss`).
-- Репозиторий: приватный GitHub `serikissabayev/playboosted`, ветка `main`.
+- Репозиторий: публичный GitHub `serikissabayev/playboosted`, ветка `main`.
   - Ветка `windows-build` — готовые файлы Windows, перезаписывается при каждом пуше в `main` (GitHub Actions).
+  - Ветка `windows-build-1.0.0` — готовые файлы Windows прошлой версии от 2026-12-16 (для отката; на ней сборка проверяет обновление).
   - Ветка `v1.0-before-smart` — версия до «Умного режима» (для отката). Теги через прокси не пушатся.
 - Серверов у проекта нет. Сборка Windows — GitHub Actions (`.github/workflows/windows.yml`), Linux — `build_linux.sh`.
 
