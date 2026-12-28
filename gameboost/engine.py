@@ -1,7 +1,8 @@
 """Ядро: следит за процессами, запоминает игры и переключает питание.
 
-Главное правило: максимальный режим держится, пока ЖИВ запомненный процесс игры,
-а не пока есть нагрузка. Паузы, меню и лёгкие сцены ничего не ломают.
+Режим питания выбирает только человек (здесь или в самой системе), запуск игры его не меняет.
+Игра считается запущенной, пока ЖИВ её запомненный процесс, а не пока есть нагрузка: от этого
+зависят разгон по памяти игры, кулер, пауза фильтра мыши и защита батареи.
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ SYSTEM_DIRS_LINUX = ("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/libexec
 
 GRACE_SEC = 4.0          # короткие провалы нагрузки не сбрасывают таймер "горячего" процесса
 RETRY_APPLY_SEC = 10.0   # пауза между повторами, если питание не удалось переключить
+BLIND_SEC = 30.0         # столько ждём пропавшую температуру, потом снимаем разгон и тихий кулер
 SETTLE_SEC = 15.0        # после смены сети/батареи система сама переставляет режим: это не выбор человека
 
 MODE_OVERLAY = {MODE_SAVER: OVERLAY_EFFICIENCY, MODE_BALANCED: OVERLAY_BALANCED, MODE_MAX: OVERLAY_PERFORMANCE}
@@ -69,11 +71,9 @@ class Engine:
         self.last_util: dict[int, float] = {}
         self._hot: dict[int, dict] = {}
         self._asked: set[str] = set()
-        self._empty_since: float | None = None
         self._fail_at: float | None = None
         self._verify_at = 0.0
-        self.override: str | None = None          # режим, выбранный человеком (здесь или в системе) прямо во время игры
-        self._override_ext = False                # ...причём не у нас, а в самой системе
+        self._keep_max = False                    # максимальный выбрали уже при севшей батарее: не понижаем до конца игры
         self._seen_overlay: str | None = None     # что ответила система после нашего последнего переключения
         self._settle_until = -1e9
         self._plugged: bool | None = None         # от сети ли работали при последней проверке
@@ -107,6 +107,14 @@ class Engine:
         self.fan_note = ""                        # "hot": сам вернулся в Авто из-за нагрева
         self._fan_fail_at: float | None = None
         self._fan_check_at = 0.0
+        self._oc_blind_at: float | None = None    # с какого момента видеокарта не отдаёт температуру
+        self._fan_blind_at: float | None = None
+        self._pause_retry_at = 0.0
+        self._oc_read = False
+        self._oc_in_game = False
+        self._snap: dict | None = None            # последний снимок для окна: отдаём его, пока движок занят
+        self._looping = False                     # идёт фоновый опрос: окну хватает списка из последнего шага
+        self._procs: list[ProcInfo] | None = None  # список процессов последнего шага (для окна)
         self._temps = temps                       # функция -> (GPU °C | None, CPU °C | None); для тестов
         # несколько учётных записей: управлять железом может только копия в активной незаблокированной сессии
         self.session = session if session is not None else SessionWatch()
@@ -143,13 +151,19 @@ class Engine:
                 if p and abs(p.ctime - trk.ctime) < 2:
                     self.tracked[trk.pid] = trk
                     self._log(tr("Восстановлена игра после перезапуска: {label} (PID {pid})", label=trk.label, pid=trk.pid))
-            self._empty_since = None if self.tracked else now - 1e9
             if self.oc_stuck:                     # прошлый запуск упал или был убит с нашим разгоном: снимаем сразу,
                 self._oc_off()                    # а если не выйдет, повторяем каждый тик до подтверждения
             if self.store.settings.clock_dirty and self._clear_cap():   # ограничение частоты от прошлых версий программы
                 self.store.settings.clock_dirty = False
-                self.store.save()
+                self._save()
             self._log(tr("Мониторинг запущен. GPU: {gpu}", gpu=self.gpu.status))
+
+    def _save(self) -> None:
+        """Настройки на диск. Сбой записи (диск полон, файл занят) не должен мешать управлять железом."""
+        try:
+            self.store.save()
+        except Exception as e:  # noqa: BLE001
+            log.warning("не удалось сохранить настройки: %s", e)
 
     def _save_state(self) -> None:
         try:
@@ -206,6 +220,10 @@ class Engine:
             reason = getattr(self.session, "reason", "")
             if not self.paused or reason != self._pause_reason:     # заблокировал -> вошёл другой: меняем режим паузы
                 self._pause(reason)
+                self._pause_retry_at = now + 5
+            elif now >= self._pause_retry_at:
+                self._pause_retry_at = now + 5
+                self._release_hardware()                                # с первого раза не снялось: повторяем
             return False
         if self.paused:
             self.paused = False
@@ -231,13 +249,7 @@ class Engine:
         self._pause_reason = reason
         self._resume_at = None
         if first:
-            if self.oc_applied or self.oc_stuck:
-                self._oc_off(log_it=False)
-            if self.fan.available and self.fan_applied != fanmod.AUTO:
-                if self.fan.apply(fanmod.AUTO) == fanmod.OK:
-                    self.fan_applied = fanmod.AUTO
-                    self.store.settings.fan_dirty = False
-                    self.store.save()
+            self._release_hardware()
             self.fan_boost = False
         mode = MODE_SAVER if reason == "locked" else "default"
         if mode != self._paused_mode:
@@ -248,12 +260,34 @@ class Engine:
                       tr("Сейчас работает другой пользователь: PlayBoosted на паузе, обычные настройки компьютера возвращены"))
         self.applied = None                       # после возврата ставим свои настройки заново
 
-    def tick(self) -> None:
+    def _release_hardware(self) -> None:
+        """Снять свой разгон и вернуть кулер в «Авто». Что уже снято, не трогаем."""
+        if self.oc_applied or self.oc_stuck:
+            self._oc_off(log_it=False)
+        if self.fan.available and self.fan_applied != fanmod.AUTO:
+            if self.fan.apply(fanmod.AUTO) == fanmod.OK:
+                self.fan_applied = fanmod.AUTO
+                self.store.settings.fan_dirty = False
+                self._save()
+
+    def _sample_gpu(self) -> dict[int, float]:
+        if self.paused or not self.store.settings.live_detect:
+            return {}
+        try:
+            return self.gpu.sample()
+        except Exception as e:  # noqa: BLE001
+            log.warning("gpu sample: %s", e)
+            return {}
+
+    def tick(self, util: dict[int, float] | None = None) -> None:
+        if util is None:
+            util = self._sample_gpu()             # до блокировки: видеокарта может отвечать секунду, окно ждать не должно
         with self.lock:
             now = self.clock()
             if not self._session_gate(now):
                 return
-            procs = {p.pid: p for p in self._safe_list()}
+            self._procs = self._safe_list()
+            procs = {p.pid: p for p in self._procs}
             s = self.store.settings
             changed = False
 
@@ -287,12 +321,6 @@ class Engine:
                     self._log(tr("Игра больше не отслеживается: {label} (PID {pid})", label=t.label, pid=pid))
 
             # 3. неизвестные: по устойчивой нагрузке 3D-движка GPU
-            util: dict[int, float] = {}
-            if s.live_detect:
-                try:
-                    util = self.gpu.sample()
-                except Exception as e:  # noqa: BLE001
-                    log.warning("gpu sample: %s", e)
             self.last_util = util
             self.top_gpu = sorted(
                 ((procs[pid].name, pid, u) for pid, u in util.items() if pid in procs and u >= 1.0),
@@ -337,42 +365,24 @@ class Engine:
         return changed
 
     # ------------------------------------------------------------ питание
-    def desired_mode(self, now: float | None = None) -> str:
-        """Какой режим должен стоять: выбранный человеком, а пока идёт игра — максимальный."""
-        now = self.clock() if now is None else now
-        base = self.store.settings.mode
-        if self.tracked:
-            self._empty_since = None
-            if self.override:
-                return self.override              # человек сам переключил режим во время игры — он главнее
-            if self.store.settings.smart and self.bat_low:
-                return MODE_BALANCED              # умный режим: батарея на исходе
-            return MODE_MAX
-        if self._empty_since is None:
-            self._empty_since = now
-        if now - self._empty_since < self.store.settings.release_delay_sec:
-            if self.override:
-                return self.override
-            if self.applied in MODES:
-                return self.applied               # небольшая пауза: игра могла перезапуститься через лаунчер
-        self.override = None                      # игра закрыта: дальше режим, выбранный человеком
-        return base
+    def desired_mode(self) -> str:
+        """Какой режим должен стоять: выбранный человеком. Запуск игры его не меняет; единственное исключение —
+        умный режим: игра в максимальном, а батарея на исходе."""
+        mode = self.store.settings.mode
+        if not self.tracked:
+            self._keep_max = False
+        elif mode == MODE_MAX and self.store.settings.smart and self.bat_low and not self._keep_max:
+            return MODE_BALANCED
+        return mode
 
-    def _choose(self, mode: str, external: bool = False) -> None:
-        """Человек выбрал режим. У нас: режим запоминается и действует сразу, даже в игре.
-        В самой системе: без игры запоминается так же, а во время игры действует до её закрытия."""
-        playing = bool(self.tracked)
-        if playing:
-            self.override, self._override_ext = mode, external
-        else:
-            self.override = None
-            self._empty_since = -1e9              # паузу после игры не ждём
-        if not (external and playing):
-            self.store.settings.mode = mode
+    def _choose(self, mode: str) -> None:
+        """Человек выбрал режим, у нас или в самой системе: он запоминается и действует до следующего выбора."""
+        self.store.settings.mode = mode
+        self._keep_max = mode == MODE_MAX and self.bat_low and bool(self.tracked)
         if mode != MODE_MAX and self.oc_level:    # разгон работает только в максимальном: снимается, ручка на OFF
             self.oc_level = 0
             self.store.settings.oc_level = 0
-        self.store.save()
+        self._save()
 
     def _power_source_changed(self) -> bool:
         try:
@@ -396,7 +406,7 @@ class Engine:
         if not need and self.applied in MODES and now >= self._verify_at:
             self._verify_at = now + self.power.verify_sec
             need = self._follow_system(now)
-        want = self.desired_mode(now)
+        want = self.desired_mode()
         if not need and want == self.applied:
             return
         if self._fail_at is not None and now - self._fail_at < RETRY_APPLY_SEC:
@@ -418,7 +428,7 @@ class Engine:
             return False
         if now < self._settle_until:
             return True
-        self._choose(mode, external=True)
+        self._choose(mode)
         self.applied = mode                       # он уже стоит, переключать нечего
         self._save_state()
         self._log(tr("Режим питания поменяли в системе: {mode}", mode=self.MODE_NAMES()[mode]))
@@ -437,6 +447,9 @@ class Engine:
             if self.applied != mode or not self.last_ok:
                 word = self.MODE_NAMES().get(mode, tr("обычный"))
                 self._log(tr("Режим: {mode} → {profile}", mode=word, profile=prof.describe()))
+            if getattr(self.power, "no_performance", False) and prof.overlay == OVERLAY_PERFORMANCE \
+                    and self.applied != mode:
+                self._log(tr("Этот компьютер не умеет максимальный режим питания: поставлен сбалансированный"))
             self.applied = mode
             self.last_ok = True
             self._fail_at = None
@@ -476,7 +489,7 @@ class Engine:
                 if self.fan.apply(fanmod.AUTO) == fanmod.OK:  # кулер при закрытии программы возвращается в Авто
                     self.fan_applied = fanmod.AUTO
                     self.store.settings.fan_dirty = False
-                    self.store.save()
+                    self._save()
             if self.store.settings.restore_on_exit and self.applied is not None and not session_ending():
                 self._apply("default")
                 self._log(tr("Выход: возвращён обычный режим питания"))
@@ -488,10 +501,13 @@ class Engine:
         """Разгон работает только в максимальном режиме (поворот крутилки сам его включает). В умном режиме для
         запущенной игры ставится запомненный для неё уровень (не выше того, что она выдержала)."""
         s = self.store.settings
-        if s.smart and (self.bat_low or self.oc_error == "hot"):
+        if self.oc_error == "notemp" or (s.smart and (self.bat_low or self.oc_error == "hot")):
             return 0
         if self.desired_mode() != MODE_MAX:
             return 0
+        if self._oc_in_game and not self.tracked:     # Critical ставили для игры, а она закрыта
+            self._oc_in_game = False
+            self.oc_level = 0
         if s.mode == MODE_MAX and self.oc_level:
             return self.oc_level
         lv = 0
@@ -521,7 +537,7 @@ class Engine:
             g.oc_ceiling = max(0, min(g.oc_ceiling, level))
             if g.oc_level > g.oc_ceiling:
                 g.oc_level = g.oc_ceiling
-        self.store.save()
+        self._save()
 
     def _step_down(self, now: float, why: str, temp: int | None = None) -> None:
         """Разгон на ступень ниже и запомнить этот потолок для запущенных игр."""
@@ -534,7 +550,7 @@ class Engine:
         if self.oc_level > new:
             self.oc_level = new
             self.store.settings.oc_level = min(new, 3)
-            self.store.save()
+            self._save()
         name = gpuoc.LEVEL_NAMES.get(new, "Off") if new else tr("выкл")
         gid = games[0].id if games else ""
         if why == "hot":
@@ -573,10 +589,9 @@ class Engine:
             low = False
         if low != self.bat_low:
             self.bat_low = low
-            if low and (self.override == MODE_MAX or self._override_ext):
-                self.override = None              # выбор был до того, как батарея села; экономный система ставит и сама
-            self._note(tr("Батарея садится: игры в сбалансированном режиме, разгон снят") if low
-                       else tr("Питание от сети: обычный режим игр возвращён"))
+            self._keep_max = False
+            self._note(tr("Батарея садится: в игре вместо максимального режима сбалансированный, разгон снят") if low
+                       else tr("Батарея больше не садится: в игре снова выбранный режим"))
         # после перегрева: разгон по памяти игры возвращается, когда остыло и прошло 2 минуты (или игра закрыта)
         if self.oc_error == "hot":
             try:
@@ -603,7 +618,7 @@ class Engine:
     def set_smart(self, on: bool) -> None:
         with self.lock:
             self.store.settings.smart = bool(on)
-            self.store.save()
+            self._save()
             if not on:
                 self.bat_low = False
                 self.fan_boost = False
@@ -621,7 +636,7 @@ class Engine:
                 return ""
             g.smart_off = True
             g.oc_ceiling = 4
-            self.store.save()
+            self._save()
             self._log(tr("{name}: умный режим больше не трогает эту игру", name=g.name))
             now = self.clock()
             self._update_power(now)
@@ -647,7 +662,7 @@ class Engine:
             self.oc_error = ""
         if self.store.settings.oc_dirty:
             self.store.settings.oc_dirty = False
-            self.store.save()
+            self._save()
         self.oc_stuck = False
         self.oc_applied = 0
         self.oc_offset = 0
@@ -668,6 +683,16 @@ class Engine:
                 t = self.oc.temperature() if hasattr(self.oc, "temperature") else None
             except Exception:  # noqa: BLE001
                 t = None
+            self._oc_blind_at = None if t is not None else (now if self._oc_blind_at is None else self._oc_blind_at)
+            if self._oc_blind_at is not None and now - self._oc_blind_at >= BLIND_SEC:
+                self._oc_blind_at = None
+                if self._oc_off(log_it=False):
+                    self.oc_level = 0
+                    self.store.settings.oc_level = 0
+                    self._save()
+                    self.oc_error = "notemp"
+                    self._log(tr("Разгон GPU снят: видеокарта не отдаёт температуру, защита от перегрева не работает"))
+                return
             if (t is not None and self.store.settings.smart and self.oc_applied >= 2
                     and smartmod.STEP_DOWN_C <= t < gpuoc.TEMP_LIMIT_C):
                 self._step_down(now, "hot", t)
@@ -677,13 +702,17 @@ class Engine:
                 self._oc_off(log_it=False)
                 self.oc_level = 0
                 self.store.settings.oc_level = 0
-                self.store.save()
+                self._save()
                 self.oc_error = "hot"
                 self._hot_at = now
                 self._log(tr("Разгон GPU снят: видеокарта нагрелась до {t}°C (предел {lim}°C)", t=t, lim=gpuoc.TEMP_LIMIT_C))
                 return
+        else:
+            self._oc_blind_at = None
         want = self.want_oc()
-        self.oc_actual = self._read_actual()         # что реально стоит в драйвере (None = драйвер не сообщает)
+        if want or self.oc_applied or self.oc_stuck or self.tracked or not self._oc_read:
+            self._oc_read = True                     # без игры и разгона видеокарту не опрашиваем: пусть спит
+            self.oc_actual = self._read_actual()     # что реально стоит в драйвере (None = драйвер не сообщает)
         if want == 0:
             if self.oc_applied or self.oc_stuck:
                 if self._oc_off():
@@ -702,7 +731,7 @@ class Engine:
         pct = gpuoc.LEVEL_PERCENT[want]
         if not self.store.settings.oc_dirty:         # метка на диск ДО разгона: после падения будем знать, что снимать
             self.store.settings.oc_dirty = True
-            self.store.save()
+            self._save()
         code, off = self.oc.apply(pct)
         if code == gpuoc.OK:
             self.oc_applied, self.oc_offset, self.oc_error, self._oc_fail_at = want, off, "", None
@@ -714,7 +743,7 @@ class Engine:
                 self.oc_stuck = True                 # непонятный сбой: частота могла измениться, снимаем с проверкой
             else:
                 self.store.settings.oc_dirty = False
-                self.store.save()
+                self._save()
             self._log({gpuoc.NO_ADMIN: tr("Разгон GPU: нужны права администратора"),
                        gpuoc.UNSUPPORTED: tr("Разгон GPU не поддерживается этой видеокартой или драйвером"),
                        gpuoc.LOCKED: tr("Разгон GPU заблокирован производителем ноутбука или драйвером (допустимое смещение 0 МГц)")
@@ -725,25 +754,35 @@ class Engine:
         with self.lock:
             self.fan_level = max(0, min(int(level), 3))
             self.store.settings.fan_level = self.fan_level
-            self.store.save()
+            self._save()
             self.fan_error = ""
             self.fan_note = ""
             self._fan_fail_at = None
             self._sync_fan(self.clock())
 
-    def _overheat(self) -> tuple[str, float] | None:
-        """Перегрев для ручных «Низкий»/«Средний»: (что, °C) или None."""
+    def _read_temps(self, cpu: bool = True) -> tuple[float | None, float | None]:
+        """(GPU °C | None, CPU °C | None). None = не прочиталось."""
         try:
             if self._temps is not None:
-                gpu, cpu = self._temps()
-            else:
-                gpu = self.oc.temperature() if hasattr(self.oc, "temperature") else None
-                cpu = None
-                if sys.platform.startswith("linux"):
-                    from . import linux
-                    cpu = linux.cpu_temp()
+                return self._temps()
         except Exception:  # noqa: BLE001
-            return None
+            return None, None
+        gt = ct = None
+        try:
+            gt = self.oc.temperature() if hasattr(self.oc, "temperature") else None
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if cpu and sys.platform.startswith("linux"):
+                from . import linux
+                ct = linux.cpu_temp()
+        except Exception:  # noqa: BLE001
+            pass
+        return gt, ct
+
+    @staticmethod
+    def _overheat(gpu: float | None, cpu: float | None) -> tuple[str, float] | None:
+        """Перегрев для ручных «Низкий»/«Средний»: (что, °C) или None."""
         if gpu is not None and gpu >= fanmod.SAFE_GPU_C:
             return "GPU", gpu
         if cpu is not None and cpu >= fanmod.SAFE_CPU_C:
@@ -756,15 +795,7 @@ class Engine:
         want = self.fan_level
         if self.store.settings.smart and want == fanmod.AUTO and fanmod.MAX in self.fan.levels:
             playing = bool(self.tracked)
-            try:
-                gt = self.oc.temperature() if hasattr(self.oc, "temperature") else None
-            except Exception:  # noqa: BLE001
-                gt = None
-            if self._temps is not None:
-                try:
-                    gt = self._temps()[0]
-                except Exception:  # noqa: BLE001
-                    pass
+            gt = self._read_temps(cpu=False)[0] if playing else None      # без игры видеокарту не будим
             if playing and gt is not None and gt >= smartmod.FAN_BOOST_C and not self.fan_boost:
                 self.fan_boost = True
                 self._log(tr("Игра, видеокарта {t}°C: кулер на максимум, пока не остынет", t=round(gt)))
@@ -775,14 +806,26 @@ class Engine:
                 want = fanmod.MAX
         elif self.fan_boost:
             self.fan_boost = False
-        if want in (fanmod.LOW, fanmod.MEDIUM):
-            hot = self._overheat()
-            if hot:
+        if want not in (fanmod.LOW, fanmod.MEDIUM):
+            self._fan_blind_at = None
+        else:
+            gpu, cpu = self._read_temps()
+            hot = self._overheat(gpu, cpu)
+            blind = gpu is None and (cpu is None or getattr(self.fan, "on_gpu", False))
+            self._fan_blind_at = None if not blind else (now if self._fan_blind_at is None else self._fan_blind_at)
+            if blind and now - self._fan_blind_at >= BLIND_SEC:
+                self._fan_blind_at = None
+                self._log(tr("Кулер переключён в «Авто»: температуры не читаются, защита от перегрева не работает"))
+                self.fan_level = want = fanmod.AUTO
+                self.store.settings.fan_level = fanmod.AUTO
+                self._save()
+                self.fan_note = "notemp"
+            elif hot:
                 what, t = hot
                 self._log(tr("Кулер переключён в «Авто»: {what} нагрелся до {t}°C", what=what, t=round(t)))
                 self.fan_level = want = fanmod.AUTO
                 self.store.settings.fan_level = fanmod.AUTO
-                self.store.save()
+                self._save()
                 self.fan_note = "hot"
         if want == self.fan_applied:
             if want != fanmod.AUTO and now - self._fan_check_at >= 10:
@@ -795,7 +838,7 @@ class Engine:
             return
         if want != fanmod.AUTO and not self.store.settings.fan_dirty:
             self.store.settings.fan_dirty = True      # метка на диск ДО смены оборотов
-            self.store.save()
+            self._save()
         code = self.fan.apply(want)
         if code == fanmod.OK:
             if want != self.fan_applied or self.fan_error:
@@ -804,7 +847,7 @@ class Engine:
             self._fan_check_at = now
             if want == fanmod.AUTO and self.store.settings.fan_dirty:
                 self.store.settings.fan_dirty = False
-                self.store.save()
+                self._save()
         else:
             if code != self.fan_error:
                 self._log({fanmod.NO_ADMIN: tr("Кулер: нужны права администратора"),
@@ -813,7 +856,7 @@ class Engine:
             self.fan_error, self._fan_fail_at = code, now
             if code in (fanmod.NO_ADMIN, fanmod.UNSUPPORTED) and want != fanmod.AUTO and self.fan_applied == fanmod.AUTO:
                 self.store.settings.fan_dirty = False   # ничего не поменялось
-                self.store.save()
+                self._save()
 
     @staticmethod
     def FAN_NAMES() -> dict:  # noqa: N802
@@ -821,27 +864,38 @@ class Engine:
 
     def set_oc_level(self, level: int) -> None:
         with self.lock:
-            self.oc_level = max(0, min(int(level), 4))
-            self.store.settings.oc_level = min(self.oc_level, 3)
-            if self.store.settings.smart:         # запоминаем уровень для запущенной игры; ручной выбор главнее
-                for g in self._smart_games():
-                    g.oc_level = min(self.oc_level, 3)
-                    if self.oc_level > g.oc_ceiling:
-                        g.oc_ceiling = self.oc_level
-            self.store.save()
+            level = max(0, min(int(level), 4))
+            games = self._smart_games() if self.store.settings.smart else []
+            for g in games:                       # запоминаем уровень для запущенной игры; ручной выбор главнее
+                g.oc_level = min(level, 3)
+                g.oc_ceiling = max(g.oc_ceiling, level)
+            # уровень, поставленный в игре, остаётся только у неё. Critical не запоминается: он до закрытия игры
+            self._oc_in_game = bool(games)
+            self.oc_level = level if not games or level == 4 else 0
+            self.store.settings.oc_level = min(self.oc_level, 3) if not games else 0
+            self._save()
             self.oc_error = ""
             self._oc_fail_at = None
             self._sync_oc(self.clock())
 
     # ------------------------------------------------------------ снимок для UI
     def snapshot(self) -> dict:
+        """Состояние для окна. Пока движок занят железом, отдаём прошлый снимок, чтобы окно не замирало."""
+        if not self.lock.acquire(timeout=0.05 if self._snap is not None else -1):
+            return dict(self._snap)
+        try:
+            self._snap = self._snapshot()
+            return self._snap
+        finally:
+            self.lock.release()
+
+    def _snapshot(self) -> dict:
         with self.lock:
             s = self.store.settings
             mode = self.applied if self.applied in MODES else s.mode
             return {
                 "setting": s.mode,
                 "effective": mode,
-                "override": self.override,
                 "paused": self.paused,
                 "profile": self.profile_for(mode).describe(),
                 "tracked": [asdict(t) for t in self.tracked.values()],
@@ -869,7 +923,7 @@ class Engine:
         root = os.path.normcase(os.environ.get("SystemRoot", r"C:\\Windows")) + os.sep
         me = os.getpid()
         with self.lock:
-            procs = self._safe_list()
+            procs = self._procs if self._looping and self._procs is not None else self._safe_list()
             tracked = {t.pid: t for t in self.tracked.values()}
             util = dict(self.last_util)
         groups: dict[str, dict] = {}
@@ -902,7 +956,7 @@ class Engine:
     def refresh_now(self) -> None:
         """Внеочередной проход, чтобы изменения применились сразу, а не через период опроса."""
         with self.lock:
-            self.tick()
+            self.tick(self.last_util)
 
     def pop_unknown(self) -> list[dict]:
         with self.lock:
@@ -912,6 +966,7 @@ class Engine:
 
     def run_loop(self, stop: threading.Event) -> None:
         self.start()
+        self._looping = True
         while not stop.is_set():
             try:
                 self.tick()

@@ -124,7 +124,7 @@ class MouseFilter:
     # ------------------------------------------------------------ жизненный цикл
     def sync(self) -> None:
         """Ставит или снимает системный хук в зависимости от настроек."""
-        want = bool(self.s.mouse_enabled) or self.monitor
+        want = self.active or self.monitor        # на время игры хук снимается совсем: античиты чужих хуков не любят
         if want and not self.running:
             ok, msg = self.backend.start(self.on_event)
             self.running = ok
@@ -136,9 +136,10 @@ class MouseFilter:
         elif not want and self.running:
             self.backend.stop()
             self.running = False
-            self._skey, self._skw = N_("выключен"), {}
+        if not want:
+            self._skey, self._skw = (N_("пауза: идёт игра") if self.s.mouse_enabled else N_("выключен")), {}
         elif want and self.running:
-            self._skey = N_("работает (пауза: идёт игра)") if self.paused and self.s.mouse_enabled else N_("работает")
+            self._skey = N_("работает")
             self._skw = {}
 
     def stop(self) -> None:

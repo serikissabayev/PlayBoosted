@@ -204,9 +204,15 @@ class LinuxPower(PowerBackend):
 
     def __init__(self, sysfs: str = "/sys/devices/system/cpu"):
         self.sysfs = sysfs
+        self.no_performance = False
         self.ppctl = shutil.which("powerprofilesctl")
 
     # --- режим питания
+    def _has_performance(self) -> bool:
+        """Есть ли режим performance на этой машине. Список не прочитался: считаем, что есть (пусть повторит)."""
+        r = _run([self.ppctl, "list"])
+        return r.returncode != 0 or not r.stdout.strip() or "performance:" in r.stdout
+
     def _set_profile(self, guid: str) -> tuple[bool, str]:
         name = self.PROFILE.get(guid)
         if not name:
@@ -215,8 +221,10 @@ class LinuxPower(PowerBackend):
             r = _run([self.ppctl, "set", name])
             if r.returncode == 0:
                 return True, f"profile {name}"
-            if name == "performance":        # на некоторых машинах performance недоступен, ближайшее: balanced
-                return False, f"powerprofilesctl: {(r.stderr or r.stdout).strip()}"
+            if name == "performance" and not self._has_performance():      # машина его не умеет, ближайшее: balanced
+                self.no_performance = True
+                if _run([self.ppctl, "set", "balanced"]).returncode == 0:
+                    return True, "profile balanced (no performance)"
             return False, f"powerprofilesctl: {(r.stderr or r.stdout).strip()}"
         gov = {"performance": "performance", "balanced": "schedutil", "power-saver": "powersave"}[name]
         ok = self._write_all("cpufreq/scaling_governor", gov)

@@ -130,7 +130,7 @@ class HomePage(QWidget):
                 (MODE_SAVER, "segQuiet", tr("Тот же режим экономии энергии, что в самой системе")),
                 (MODE_BALANCED, "segBalanced", tr("Тот же сбалансированный режим, что в самой системе")),
                 (MODE_MAX, "seg", tr("Тот же режим максимальной производительности, что в самой системе. "
-                                     "Когда запускается игра, включается сам"))):
+                                     "Разгон работает только в нём"))):
             b = QPushButton(Engine.MODE_NAMES()[key])
             b.setCheckable(True)
             b.setObjectName(obj)
@@ -161,7 +161,7 @@ class HomePage(QWidget):
         mini = QHBoxLayout()
         mini.setSpacing(14)
         self.m_games = self._mini(mini, tr("Игр в базе"),
-                                  tr("Сколько игр в вашем списке. Для них максимальный режим включается сразу при запуске"))
+                                  tr("Сколько игр в вашем списке"))
         self.m_gpu = self._mini(mini, tr("Загрузка GPU (3D)"),
                                 tr("Какие программы сейчас сильнее всего грузят 3D-движок видеокарты"))
         self.m_gpu_src = self._mini(mini, tr("Видеокарта"), tr("Видеокарта, которую нашла программа"))
@@ -237,11 +237,10 @@ class HomePage(QWidget):
                    "и сильный нагрев. Если что-то пойдёт не так, просто поверните ручку обратно. Включить?"),
                 tr("Включить Critical"), tr("Отмена")):
             return
-        smart_game = self._oc_snap.get("smart_auto_game", False)
-        if level > 0 and not self._oc_snap.get("game", False) and not smart_game:
+        if level > 0 and not self._oc_snap.get("max", False):
             self.mode_chosen.emit(MODE_MAX)
             self.notice.emit(tr("Включена максимальная производительность: разгон работает в ней"))
-        elif smart_game:
+        elif self._oc_snap.get("smart_game", False):
             self.notice.emit(tr("Запомнил разгон для этой игры: дальше он будет включаться сам") if level
                              else tr("Для этой игры разгон больше не включается"))
         self.oc_changed.emit(level)
@@ -294,12 +293,10 @@ class HomePage(QWidget):
 
     def _update_oc(self, snap: dict):
         oc = snap["oc"]
-        maxed = snap["override"] in (None, MODE_MAX)      # человек не увёл игру в другой режим
-        game = snap["setting"] == MODE_MAX and maxed
         self.knob.set_active(bool(oc["available"]))
         sm = snap.get("smart") or {}
-        self._oc_snap = {"game": game, "available": oc["available"], "hint": oc.get("hint", ""),
-                         "smart_auto_game": bool(sm.get("on")) and snap["setting"] != MODE_MAX and maxed and bool(sm.get("game_ids"))}
+        self._oc_snap = {"max": snap["setting"] == MODE_MAX, "available": oc["available"], "hint": oc.get("hint", ""),
+                         "smart_game": bool(sm.get("on")) and bool(sm.get("game_ids"))}
         self.knob.set_level(oc["level"])
         name = self.OC_NAMES[oc["level"]]
         pct = {1: 3, 2: 5, 3: 7, 4: 10}.get(oc["level"], 0)
@@ -317,6 +314,8 @@ class HomePage(QWidget):
             txt = tr("Разгон: жду разрешения системы")
         elif oc["error"] == "hot":
             txt = tr("Разгон снят из-за перегрева")
+        elif oc["error"] == "notemp":
+            txt = tr("Разгон снят: видеокарта не отдаёт температуру")
         elif oc["error"] in ("locked", "unsupported"):
             txt = tr("Эта видеокарта не даёт менять частоту")
         elif oc["error"]:
@@ -369,6 +368,8 @@ class HomePage(QWidget):
             txt = tr("Кулер: Максимум (в игре жарко, вернётся в «Авто» сам)") + rpm_txt
         elif lvl == 0 and f.get("note") == "hot":
             txt = tr("Кулер: Авто (включилось само, было жарко)") + rpm_txt
+        elif lvl == 0 and f.get("note") == "notemp":
+            txt = tr("Кулер: Авто (температуры не читаются)") + rpm_txt
         elif lvl == 0:
             txt = tr("Кулер: Авто") + rpm_txt
         else:
@@ -401,8 +402,8 @@ class HomePage(QWidget):
         if running:
             line = tr("Сейчас запущено: {games}",
                       games=", ".join(f"{t['label']} (PID {t['pid']})" for t in running))
-            if snap["setting"] != mode:
-                line += "\n" + tr("После игры вернётся режим «{mode}»", mode=Engine.MODE_NAMES()[snap["setting"]])
+            if snap["setting"] == MODE_MAX != mode and snap["smart"]["battery_low"]:
+                line += "\n" + tr("Батарея садится: пока вместо максимального режима сбалансированный")
             self.games_line.setText(line)
         else:
             self.games_line.setText(tr("Игры не запущены"))
@@ -708,7 +709,7 @@ class ExclusionsPage(QWidget):
         il.addLayout(row)
         self.list = QListWidget()
         self.list.setMinimumHeight(200)
-        self.list.setToolTip(tr("Программы, которые не включают максимальный режим"))
+        self.list.setToolTip(tr("Программы, которые никогда не считаются играми"))
         il.addWidget(self.list)
         rm = QPushButton(tr("Убрать выбранное"))
         rm.setToolTip(tr("Убрать выбранные программы из списка игнорируемых"))
@@ -773,15 +774,13 @@ class SettingsPage(QWidget):
              tr("Если программа грузит видеокарту сильнее этого значения, она считается игрой")),
             (tr("Держать порог, секунд"), self._spin(s, "gpu_hold_sec", 2, 120),
              tr("Сколько секунд нагрузка должна держаться выше порога, чтобы программа считалась игрой")),
-            (tr("Пауза перед возвратом режима после закрытия игры, сек"), self._spin(s, "release_delay_sec", 0, 120),
-             tr("Задержка перед возвратом режима, который вы выбрали. Защищает от переключений, если игра перезапускается")),
             (tr("Период опроса, сек"), self._spin(s, "poll_interval", 1, 10),
              tr("Как часто программа проверяет запущенные процессы")),
         ]
         v.addWidget(self._energy_section(s))
         sec = self._section(tr("Определение игр"), det)
         sec.layout().addWidget(_tip(self._check(s, "live_detect", tr("Ловить неизвестные игры по нагрузке на GPU")),
-                                    tr("Если выключить, максимальный режим включается только для игр из вашего списка")))
+                                    tr("Если выключить, игрой считается только то, что есть в вашем списке")))
         sec.layout().addWidget(_tip(self._check(s, "ask_unknown", tr("Спрашивать, добавить ли пойманную игру в список")),
                                     tr("После определения игры по нагрузке программа предложит добавить её в список")))
         v.addWidget(sec)

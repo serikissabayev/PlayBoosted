@@ -95,13 +95,14 @@ def _game(gid="g1", name="Cyber Game", exe=r"C:\Games\cyber\cyber.exe"):
 # ------------------------------------------------------------------ выключен = как раньше
 def test_smart_off_is_old_behaviour(tmp_path):
     env = Env(tmp_path, smart=False, games=[_game()])
+    env.e.set_mode("max")
     g = env.store.games["g1"]
     g.oc_level, g.oc_ceiling = 2, 4                    # даже если что-то запомнено — не используется
     env.bat = (False, 5)
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick(n=3)
     snap = env.e.snapshot()
-    assert snap["effective"] == "max" and snap["oc"]["applied"] == 0      # в «Авто» разгона нет, батарея не важна
+    assert snap["effective"] == "max" and snap["oc"]["applied"] == 0      # запомненный разгон не работает, батарея не важна
     assert env.oc.caps == [] and env.fan.cur == 0
     env.oc.temp = 85
     env.tick(n=3)
@@ -114,13 +115,14 @@ def test_smart_off_is_old_behaviour(tmp_path):
 
 
 # ------------------------------------------------------------------ разгон по играм
-def test_per_game_overclock_in_auto(tmp_path):
+def test_per_game_overclock(tmp_path):
     env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick()
     assert env.e.snapshot()["oc"]["applied"] == 0
-    env.e.set_oc_level(2)                              # повернул ручку во время игры в «Авто»
-    assert env.store.settings.mode == "balanced" and env.store.games["g1"].oc_level == 2
+    env.e.set_oc_level(2)                              # повернул ручку во время игры: уровень этой игры
+    assert env.store.settings.oc_level == 0 and env.store.games["g1"].oc_level == 2
     env.tick()
     assert env.e.snapshot()["oc"]["applied"] == 2 and env.oc.cur == 150
     env.stop(10)
@@ -134,6 +136,7 @@ def test_per_game_overclock_in_auto(tmp_path):
 
 def test_heat_steps_down_and_remembers(tmp_path):
     env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
     env.store.games["g1"].oc_level = 3
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick()
@@ -159,6 +162,7 @@ def test_heat_steps_down_and_remembers(tmp_path):
 
 def test_crash_lowers_next_time(tmp_path):
     env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
     env.store.games["g1"].oc_level = 2
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick()
@@ -176,6 +180,7 @@ def test_crash_lowers_next_time(tmp_path):
 
 def test_driver_reset_during_game_steps_down(tmp_path):
     env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
     env.store.games["g1"].oc_level = 3
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick()
@@ -187,6 +192,7 @@ def test_driver_reset_during_game_steps_down(tmp_path):
 
 def test_user_override_raises_ceiling(tmp_path):
     env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
     g = env.store.games["g1"]
     g.oc_level, g.oc_ceiling = 1, 1
     env.run(10, r"C:\Games\cyber\cyber.exe")
@@ -199,6 +205,7 @@ def test_user_override_raises_ceiling(tmp_path):
 # ------------------------------------------------------------------ батарея
 def test_low_battery(tmp_path):
     env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
     env.store.games["g1"].oc_level = 2
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick()
@@ -238,6 +245,7 @@ def test_low_battery_without_game_keeps_chosen_mode(tmp_path):
 # ------------------------------------------------------------------ разгон и три режима
 def test_overclock_only_in_max(tmp_path):
     env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
     env.store.games["g1"].oc_level = 2
     env.run(10, r"C:\Games\cyber\cyber.exe")
     env.tick()
@@ -379,16 +387,82 @@ def test_nvml_clock_cap_calls():
     assert dev.set_clock_cap(100) and lib.reset == 2
 
 
-def test_no_overclock_in_pause_after_balanced_game(tmp_path):
-    """Игра на севшей батарее шла в сбалансированном: в паузе после её закрытия разгон включаться не должен."""
-    env = Env(tmp_path, games=[_game()])
+# ------------------------------------------------------------------ защита без датчика и повторы
+def test_overclock_removed_when_card_hides_temperature(tmp_path):
+    env = Env(tmp_path, smart=False)
     env.e.set_mode("max")
     env.e.set_oc_level(3)
-    env.bat = (False, 10)
-    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.oc.temp = None
+    env.tick(n=5)
+    assert env.oc.cur == 210                            # короткий провал датчика: ждём
+    env.oc.temp = 60
+    env.tick()
+    env.oc.temp = None
+    env.tick(n=17)
+    assert env.oc.cur == 0 and env.e.snapshot()["oc"]["error"] == "notemp"
+    env.tick(n=30)
+    assert env.oc.cur == 0
+    env.oc.temp = 60
+    env.e.set_oc_level(1)                               # человек включил снова, датчик ожил
+    env.tick(n=30)
+    assert env.oc.cur == 90 and env.e.oc_error == ""
+
+
+def test_quiet_fan_returns_to_auto_without_temperatures(tmp_path):
+    env = Env(tmp_path)
+    env.e.set_fan_level(fanmod.LOW)
+    env.e._temps = lambda: (None, 50)                   # видеокарта ноутбука спит, процессор виден: держим
+    env.tick(n=30)
+    assert env.fan.cur == fanmod.LOW
+    env.fan.on_gpu = True                               # а вентилятор самой видеокарты без её температуры — нет
+    env.tick(n=20)
+    assert env.fan.cur == fanmod.AUTO and env.e.fan_note == "notemp"
+
+
+def test_stuck_overclock_is_retried_while_paused(tmp_path):
+    env = Env(tmp_path)
+    env.e.set_mode("max")
+    env.e.set_oc_level(3)
+    env.tick()
+    real, calls = env.oc.reset, []
+    env.oc.reset = lambda: calls.append(1) or (real() if len(calls) > 2 else False)
+
+    class Away:
+        reason = "other"
+
+        def active(self):
+            return False
+    env.e.session = Away()
+    env.tick()
+    assert env.oc.cur == 210
     env.tick(n=10)
-    assert env.e.applied == "balanced" and env.oc.cur == 0
+    assert env.oc.cur == 0 and len(calls) == 3
+
+
+def test_idle_does_not_wake_the_card(tmp_path):
+    env = Env(tmp_path, games=[_game()])
+    env.tick()
+    calls = []
+    env.e._temps = None
+    env.oc.temperature = lambda: calls.append("t") or 60
+    env.oc.current_offset = lambda: calls.append("o") or 0
+    env.tick(n=30)
+    assert calls == []
+    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.tick()
+    assert calls
+
+
+def test_overclock_in_game_stays_with_the_game(tmp_path):
+    """Уровень, поставленный в игре, не остаётся на рабочем столе; Critical в игре тоже работает."""
+    env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
+    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.tick()
+    env.e.set_oc_level(4)
+    assert env.oc.cur == 300 and env.store.games["g1"].oc_level == 3
+    env.e.set_oc_level(2)
+    assert env.oc.cur == 150
     env.stop(10)
-    env.tick(1)
-    env.e.set_smart(False)
-    assert env.e.applied == "balanced" and env.oc.cur == 0
+    env.tick(n=3)
+    assert env.oc.cur == 0

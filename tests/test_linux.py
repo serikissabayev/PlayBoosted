@@ -502,3 +502,23 @@ def test_launch_command_uses_deb_launcher(monkeypatch):
     monkeypatch.setattr(autostart.sys, "platform", "linux")
     monkeypatch.setattr(autostart.os.path, "exists", lambda p: p == autostart.LINUX_LAUNCHER)
     assert autostart.launch_command() == ["/usr/bin/playboosted", "--minimized"]
+
+
+def test_max_falls_back_to_balanced_without_performance_profile(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from gameboost import power
+    p = power.LinuxPower(str(tmp_path))
+    p.ppctl = "ppctl"
+    listing = ["* balanced:\n  power-saver:\n"]
+    sets = []
+
+    def run(cmd):
+        if cmd[1] == "list":
+            return SimpleNamespace(returncode=0, stdout=listing[0], stderr="")
+        sets.append(cmd[2])
+        return SimpleNamespace(returncode=int(cmd[2] == "performance"), stdout="", stderr="no")
+    monkeypatch.setattr(power, "_run", run)
+    assert p._set_profile(power.OVERLAY_PERFORMANCE)[0] and sets == ["performance", "balanced"] and p.no_performance
+    listing[0] = "  performance:\n* balanced:\n"           # режим есть, просто не включился: это ошибка, повторим
+    assert not p._set_profile(power.OVERLAY_PERFORMANCE)[0]

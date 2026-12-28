@@ -183,7 +183,7 @@ def test_running_panel_game_ignore_reset(ui, monkeypatch):
     _click(_row(win, "mystery.exe"), "actGame")
     assert any(g.name == "mystery" for g in ctl.store.games.values())
     eng.tick()
-    assert eng.snapshot()["effective"] == "max"
+    assert any(t["name"] == "mystery.exe" for t in eng.snapshot()["tracked"])
     _click(_row(win, "minecraft.exe"), "actGame")
     assert any(g.name == "minecraft" for g in ctl.store.games.values())
     _click(_row(win, "browserx.exe"), "actIgnore")
@@ -431,8 +431,7 @@ def test_mode_buttons_drive_engine(ui):
     h = win.home
     assert [b.text() for b in h.seg_buttons.values()] == ["Экономный", "Сбалансированный", "Максимальная производительность"]
     win.refresh()
-    assert h.seg_buttons["max"].isChecked() and h.title.text() == "Максимальная производительность"     # идёт игра
-    assert "вернётся режим «Сбалансированный»" in h.games_line.text()
+    assert h.seg_buttons["balanced"].isChecked() and h.title.text() == "Сбалансированный"     # игра идёт, режим не тронут
     for key in ("saver", "balanced", "max"):
         h.seg_buttons[key].click()
         assert eng.store.settings.mode == key and eng.applied == key
@@ -448,10 +447,10 @@ def test_tray_menu_has_three_modes_and_exit(ui, monkeypatch):
     acts = win._tray_menu.actions()
     assert [a.text() for a in acts if not a.isSeparator()] == [
         "Экономный", "Сбалансированный", "Максимальная производительность", "Выход"]
-    assert win._mode_actions["max"].isChecked()
+    assert win._mode_actions["balanced"].isChecked()
     win._mode_actions["saver"].trigger()
     assert eng.applied == "saver" and win._mode_actions["saver"].isChecked()
-    assert not win._mode_actions["max"].isChecked()
+    assert not win._mode_actions["balanced"].isChecked()
     shown = []
     monkeypatch.setattr(win, "_show_tray_menu", lambda: shown.append(1))
     win._tray_timer.timeout.disconnect()
@@ -497,3 +496,42 @@ def test_buttons_for_states():
     assert buttons_for("none", False) == ["game", "ignore"]
     assert buttons_for("ignored", False) == ["reset"]
     assert buttons_for("game", False) == ["ignore"] and buttons_for("game", True) == ["ignore", "reset"]
+
+
+def test_language_change_keeps_background(ui):
+    app, win, ctl, procs, eng = ui
+    win.show()
+    win.apply_theme("dark")
+    app.processEvents()
+    before = win.grab().toImage().pixelColor(600, 60).name()
+    win._apply_language("en")
+    for _ in range(5):
+        app.processEvents()
+    after = win.grab().toImage().pixelColor(600, 60).name()
+    win._apply_language("ru")
+    app.processEvents()
+    assert before != "#000000" and after == before
+
+
+def test_mouse_hook_is_removed_during_game(ui):
+    from gameboost.mouse import FakeBackend
+    app, win, ctl, procs, eng = ui
+    ctl.mouse.stop()
+    ctl.mouse.backend = b = FakeBackend()
+    ctl.store.settings.mouse_enabled = True
+    ctl.store.settings.mouse_pause_in_games = True
+    ctl.mouse.paused = False
+    ctl.mouse.sync()
+    assert b.started == 1
+    eng.tick()
+    win.refresh()                                          # в демо запущена игра
+    assert eng.tracked and b.stopped == 1 and not ctl.mouse.running
+    ctl.mouse.monitor = True                               # проверка кнопок на вкладке работает и в игре
+    ctl.mouse.sync()
+    assert ctl.mouse.running
+    ctl.mouse.monitor = False
+    procs.clear()
+    eng.tick()
+    win.refresh()
+    assert ctl.mouse.running
+    ctl.mouse.stop()

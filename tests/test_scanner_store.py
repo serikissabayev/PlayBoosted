@@ -149,3 +149,38 @@ def test_settings_of_old_version_are_migrated(tmp_path):
         assert st.games["m"].oc_level == 2 and not hasattr(st.games["m"], "profile")
         st.save()
         assert "quiet_cpu_ac" not in (tmp_path / "settings.json").read_text(encoding="utf-8")
+
+
+def test_broken_games_file_is_restored_from_backup(tmp_path):
+    from gameboost.config import Game, Store
+    s = Store(tmp_path)
+    s.add_game(Game(id="a", name="A", exes=["C:/a.exe"]))
+    s.rename_game("a", "B")
+    (tmp_path / "games.json").write_text('[{"id":', encoding="utf-8")
+    s = Store(tmp_path)
+    assert list(s.games) == ["a"]
+    s.save()                                               # битый файл не затирает исправную копию
+    assert list(Store(tmp_path).games) == ["a"]
+
+
+def test_new_exclusions_are_added_once(tmp_path):
+    import json
+    from gameboost.config import Store
+    (tmp_path / "exclusions.json").write_text(json.dumps(["chrome.exe"]), encoding="utf-8")
+    (tmp_path / "games.json").write_text(json.dumps([
+        {"id": "x", "name": "Battle.net", "exes": ["C:/B/Battle.net.exe"], "source": "folder"},
+        {"id": "y", "name": "Krita", "exes": ["C:/K/krita.exe"], "source": "manual"}]), encoding="utf-8")
+    s = Store(tmp_path)
+    assert s.is_excluded("photoshop.exe") and s.is_excluded("chrome.exe") and not s.is_excluded("krita.exe")
+    assert list(s.games) == ["y"]
+    s.remove_exclusion("photoshop.exe")
+    assert not Store(tmp_path).is_excluded("photoshop.exe")
+
+
+def test_launchers_are_not_games(tmp_path):
+    from gameboost import scanner
+    fake_exe(str(tmp_path / "Battle.net" / "Battle.net.exe"), dlls=(b"d3d11.dll",))
+    fake_exe(str(tmp_path / "Cool" / "Cool.exe"), dlls=(b"d3d11.dll",))
+    fake_exe(str(tmp_path / "Cool" / "CoolLauncher.exe"), dlls=(b"d3d11.dll",))
+    found = scanner.scan_root(str(tmp_path))
+    assert [(g.name, [os.path.basename(e) for e in g.exes]) for g in found] == [("Cool", ["Cool.exe"])]

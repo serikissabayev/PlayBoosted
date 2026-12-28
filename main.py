@@ -136,6 +136,32 @@ def selftest(args) -> int:
     return 0
 
 
+def quit_running(timeout: float = 15.0) -> int:
+    """Просит запущенную копию выйти штатно (снять разгон, вернуть кулер и питание) и ждёт. 0 = закрыта, 1 = не вышла."""
+    from PySide6.QtCore import QCoreApplication, QLockFile
+    from PySide6.QtNetwork import QLocalSocket
+    _app = QCoreApplication.instance() or QCoreApplication([])
+    lock = QLockFile(str(data_dir() / "gameboost.lock"))
+    lock.setStaleLockTime(0)
+    if lock.tryLock(100):
+        lock.unlock()
+        return 0
+    sock = QLocalSocket()
+    sock.connectToServer(SOCKET_NAME)
+    if not sock.waitForConnected(1000):
+        return 1
+    sock.write(b"quit")
+    sock.waitForBytesWritten(1000)
+    sock.disconnectFromServer()
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if lock.tryLock(200):
+            lock.unlock()
+            return 0
+        time.sleep(0.2)
+    return 1
+
+
 def _quit_on_signals(app) -> None:
     """Завершение сеанса, kill, Ctrl+C: выходим штатно, чтобы снять разгон и вернуть питание."""
     import signal
@@ -181,6 +207,7 @@ def _main() -> int:
     ap.add_argument("--no-glass", action="store_true", help="выключить полупрозрачность окна")
     ap.add_argument("--elevated", action="store_true", help="служебный: запуск после повышения прав")
     ap.add_argument("--cleanup", action="store_true", help="убрать автозапуск, вернуть питание и выйти (для удаления программы)")
+    ap.add_argument("--quit", action="store_true", help="попросить запущенную программу закрыться и дождаться (для установщика)")
     ap.add_argument("--selftest", action="store_true", help="текстовая проверка без окна")
     args = ap.parse_args()
     setup_logging()
@@ -193,6 +220,8 @@ def _main() -> int:
         log.info("cleanup: %s", cleanup.run())
         return 0
 
+    if args.quit:
+        return quit_running()
     if args.elevated:
         time.sleep(1.0)
     from PySide6.QtCore import QLockFile
@@ -284,6 +313,8 @@ def _main() -> int:
 
     QLocalServer.removeServer(SOCKET_NAME)
     server = QLocalServer()
+    if sys.platform == "win32":          # копия с правами администратора должна слышать обычную (показать окно, выйти)
+        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     server.listen(SOCKET_NAME)
 
     def on_conn():

@@ -27,7 +27,6 @@ def env(tmp_path):
     store = Store(tmp_path / "cfg")
     store.settings.mode = "saver"
     store.settings.gpu_hold_sec = 8
-    store.settings.release_delay_sec = 6
     store.settings.poll_interval = 2
     power = DryRunPower()
     gpu = FakeGpuMonitor()
@@ -68,37 +67,19 @@ def test_starts_in_chosen_mode_without_cpu_limit(env):
     assert p.overlay == OVERLAY_EFFICIENCY and p.cpu_ac == 100
 
 
-def test_known_game_switches_immediately_and_back_after_close(env):
+def test_known_game_is_tracked_while_process_is_alive(env):
     add_game(env)
     step(env)
-    assert last_overlay(env) == OVERLAY_EFFICIENCY
     env.procs[10] = ProcInfo(10, "cool.exe", GAME_EXE, 500.0)
-    step(env)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
-    assert env.power.history[-1].cpu_ac == 100
-    # игра в паузе / лёгкая сцена: GPU ~0, но процесс жив, режим не меняется
-    env.gpu.values = {10: 0.0}
     n = len(env.power.history)
+    step(env)
+    assert 10 in env.eng.tracked
+    env.gpu.values = {10: 0.0}                            # пауза, лёгкая сцена: игра всё равно запущена
     step(env, 30)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE and len(env.power.history) == n
-    # закрыли
+    assert 10 in env.eng.tracked
     del env.procs[10]
-    step(env, 1)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE      # ещё в паузе release_delay
-    step(env, 4)
-    assert last_overlay(env) == OVERLAY_EFFICIENCY
-
-
-def test_relaunch_via_launcher_within_delay_does_not_flap(env):
-    add_game(env)
-    env.procs[10] = ProcInfo(10, "cool.exe", GAME_EXE, 500.0)
     step(env)
-    del env.procs[10]
-    step(env, 1)
-    env.procs[11] = ProcInfo(11, "cool.exe", GAME_EXE, 600.0)
-    n = len(env.power.history)
-    step(env, 5)
-    assert len(env.power.history) == n and last_overlay(env) == OVERLAY_PERFORMANCE
+    assert not env.eng.tracked and len(env.power.history) == n      # режим питания игра не трогала
 
 
 def test_pid_reuse_is_detected(env):
@@ -122,16 +103,15 @@ def test_live_detection_needs_sustained_load(env):
     assert not env.eng.tracked            # таймер сбросился
     step(env, 5)
     assert 20 in env.eng.tracked
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
     ev = env.eng.pop_unknown()
     assert ev and ev[0]["name"] == "mystery"
-    # дальше нагрузка пропала, процесс жив: режим держится
+    # дальше нагрузка пропала, процесс жив: игра держится
     env.gpu.values = {20: 0.0}
     step(env, 40)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
+    assert 20 in env.eng.tracked
     del env.procs[20]
     step(env, 6)
-    assert last_overlay(env) == OVERLAY_EFFICIENCY
+    assert not env.eng.tracked
 
 
 def test_short_dips_do_not_reset_timer(env):
@@ -175,13 +155,12 @@ def test_no_exe_access_matches_by_name(env):
 
 
 def test_apply_failure_retries_and_recovers(env):
-    add_game(env)
+    step(env)
     env.power.fail = True
-    env.procs[10] = ProcInfo(10, "cool.exe", GAME_EXE, 500.0)
+    env.eng.set_mode("max")
     step(env, 2)
     assert env.eng.snapshot()["power_ok"] is False
     env.power.fail = False
-    step(env, 2)                                          # ещё в паузе повтора (10 с)
     step(env, 6)
     assert last_overlay(env) == OVERLAY_PERFORMANCE
     assert env.eng.snapshot()["power_ok"] is True
@@ -197,7 +176,7 @@ def test_state_restored_after_restart(env):
     eng2.start()
     assert 10 in eng2.tracked
     eng2.tick()
-    assert eng2.power.history[-1].overlay == OVERLAY_PERFORMANCE
+    assert 10 in eng2.tracked and eng2.power.history[-1].overlay == OVERLAY_EFFICIENCY
 
 
 def test_restart_with_dead_game_goes_quiet(env):
@@ -269,7 +248,7 @@ def play(e, pid=10):
     add_game(e)
     e.procs[pid] = ProcInfo(pid, "cool.exe", GAME_EXE, 500.0)
     step(e)
-    assert e.eng.applied == "max"
+    assert e.eng.tracked
 
 
 def test_three_modes_match_the_system_ones(env):
@@ -285,45 +264,23 @@ def test_three_modes_match_the_system_ones(env):
 
 @pytest.mark.parametrize("base,overlay", [("saver", OVERLAY_EFFICIENCY), ("balanced", OVERLAY_BALANCED),
                                           ("max", OVERLAY_PERFORMANCE)])
-def test_game_takes_max_and_returns_chosen_mode(env, base, overlay):
+def test_game_does_not_change_chosen_mode(env, base, overlay):
     env.eng.set_mode(base)
+    n = len(env.power.history)
     play(env)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE and env.store.settings.mode == base
+    step(env, 10)
     del env.procs[10]
-    step(env, 6)
-    assert last_overlay(env) == overlay and env.eng.applied == base
+    step(env, 10)
+    assert last_overlay(env) == overlay and env.eng.applied == base and len(env.power.history) == n
 
 
-def test_choice_during_game_wins_and_next_game_is_max_again(env):
+def test_choice_during_game_stays_after_it(env):
     play(env)
     env.eng.set_mode("balanced")
     assert last_overlay(env) == OVERLAY_BALANCED          # сразу, хотя игра идёт
-    step(env, 20)
-    assert last_overlay(env) == OVERLAY_BALANCED
     del env.procs[10]
     step(env, 6)
-    assert env.eng.applied == "balanced" and env.eng.override is None
-    env.procs[11] = ProcInfo(11, "cool.exe", GAME_EXE, 900.0)
-    step(env)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE
-
-
-def test_choice_survives_quick_relaunch(env):
-    play(env)
-    env.eng.set_mode("balanced")
-    del env.procs[10]
-    step(env, 1)
-    env.procs[11] = ProcInfo(11, "cool.exe", GAME_EXE, 900.0)
-    step(env, 3)
-    assert env.eng.applied == "balanced"
-
-
-def test_choice_right_after_game_applies_at_once(env):
-    play(env)
-    del env.procs[10]
-    step(env, 1)                                          # ещё пауза после игры
-    env.eng.set_mode("balanced")
-    assert last_overlay(env) == OVERLAY_BALANCED
+    assert env.eng.applied == "balanced" and env.store.settings.mode == "balanced"
 
 
 def test_system_change_is_followed(env):
@@ -335,14 +292,14 @@ def test_system_change_is_followed(env):
     assert len(env.power.history) == n                    # свой режим не навязываем
 
 
-def test_system_change_during_game_lasts_until_it_closes(env):
+def test_system_change_during_game_is_remembered_too(env):
     play(env)
     env.power.history.append(env.eng.profile_for("balanced"))
     step(env, 6)
-    assert env.eng.applied == "balanced" and env.store.settings.mode == "saver"
+    assert env.eng.applied == "balanced" and env.store.settings.mode == "balanced"
     del env.procs[10]
     step(env, 6)
-    assert last_overlay(env) == OVERLAY_EFFICIENCY
+    assert last_overlay(env) == OVERLAY_BALANCED
 
 
 def test_mode_the_system_did_not_accept_is_not_a_user_choice(env):
@@ -364,14 +321,15 @@ def test_plug_change_puts_our_mode_back(env):
     """Windows хранит режим отдельно для сети и батареи: выдернули провод — это не выбор человека."""
     bat = [(True, 80)]
     env.eng.battery_probe = lambda: bat[0]
-    play(env)
+    env.eng.set_mode("max")
+    step(env)
     bat[0] = (False, 80)
     env.power.history.append(env.eng.profile_for("balanced"))      # система переставила сама
     step(env)
     assert last_overlay(env) == OVERLAY_PERFORMANCE
     env.power.history.append(env.eng.profile_for("balanced"))      # и ещё раз, с опозданием
     step(env, 7)
-    assert last_overlay(env) == OVERLAY_PERFORMANCE and env.eng.override is None
+    assert last_overlay(env) == OVERLAY_PERFORMANCE and env.store.settings.mode == "max"
 
 
 def test_cpu_limits_are_shared_by_all_modes(env):
@@ -404,3 +362,47 @@ def test_state_file_of_old_version_is_accepted(env):
                   clock=env.clock, state_file=env.tmp / "state.json")
     eng2.start()
     assert 10 in eng2.tracked
+
+
+# ---------------------------------------------------------------- сбои и окно
+def test_window_is_not_blocked_by_slow_gpu(env):
+    import threading
+    import time
+    env.eng.snapshot()
+    gate = threading.Event()
+    env.gpu.sample = lambda: gate.wait(5) and {}
+    th = threading.Thread(target=env.eng.tick)
+    th.start()
+    time.sleep(0.05)
+    t = time.monotonic()
+    env.eng.snapshot()
+    env.eng.set_mode("max")                               # видеокарта ещё думает, а кнопка уже работает
+    took = time.monotonic() - t
+    gate.set()
+    th.join(5)
+    assert took < 1 and env.eng.applied == "max"
+
+
+def test_snapshot_while_engine_is_busy_returns_last_one(env):
+    import threading
+    step(env)
+    first = env.eng.snapshot()
+    env.eng.lock.acquire()
+    got = []
+    th = threading.Thread(target=lambda: got.append(env.eng.snapshot()))
+    th.start()
+    th.join(3)
+    env.eng.lock.release()
+    assert got and got[0]["setting"] == first["setting"]
+
+
+def test_exit_restores_power_even_if_settings_cannot_be_saved(env):
+    env.store.settings.cpu_ac = 30
+    step(env)
+
+    def boom():
+        raise PermissionError("busy")
+    env.store.save = boom
+    env.eng.shutdown()
+    p = env.power.history[-1]
+    assert p.overlay == OVERLAY_BALANCED and p.cpu_ac == 100

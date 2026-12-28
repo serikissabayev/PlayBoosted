@@ -310,6 +310,9 @@ class FanControl:
         self.available = backend is not None
         self.name = backend.name if backend else ""
         self.levels = backend.levels if backend else ()
+        # вентилятор самой видеокарты: без её температуры «Низкий» и «Средний» держать нельзя
+        self.on_gpu = backend is not None and (backend.kind in ("nvml", "amd") or any(
+            c in backend.name for c in ("amdgpu", "radeon", "nouveau")))
 
     def apply(self, level: int) -> str:
         if self.backend is None:

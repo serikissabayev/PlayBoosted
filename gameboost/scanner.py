@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from .config import Game, make_id
+from .config import LAUNCHERS, Game, make_id
 
 log = logging.getLogger("gameboost.scanner")
 
@@ -57,6 +57,8 @@ def _maybe_native(e) -> bool:
 
 def is_junk(name: str) -> bool:
     n = name.lower()
+    if n in LAUNCHERS:
+        return True
     return any(k in n for k in JUNK)
 
 
@@ -167,6 +169,9 @@ def analyze_folder(folder: str, name: str, source: str, extra_exes: list[str] | 
             apis.append(api or marker)
     if not good:
         return None
+    if any("launcher" not in os.path.basename(g).lower() for g in good):      # рядом есть сама игра: лаунчер не нужен
+        keep = [(g, a) for g, a in zip(good, apis) if "launcher" not in os.path.basename(g).lower()]
+        good, apis = [g for g, _ in keep], [a for _, a in keep]
     order = {l: p for _, l, p in API_MARKS}
     api = max(apis, key=lambda a: order.get(a, 0))
     return Game(id=make_id(folder), name=name, exes=good[:8], folder=folder, source=source, api=api)

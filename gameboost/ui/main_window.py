@@ -212,6 +212,7 @@ class MainWindow(QMainWindow):
 
         def rebuild():
             self._build_ui(idx)
+            self.root.set_style(self.store.settings.backdrop == "aurora", self.store.settings.theme)   # фон новому окну
             self._fill_tray_menu()
             self.refresh()
         QTimer.singleShot(0, rebuild)      # не удаляем виджет изнутри его же сигнала
@@ -355,7 +356,10 @@ class MainWindow(QMainWindow):
         self.home.update_state(snap, len(self.store.games))
         self.games.set_running({t["label"] for t in snap["tracked"]})
         m = self.ctl.mouse
-        m.paused = bool(snap["tracked"]) and self.store.settings.mouse_pause_in_games
+        paused = bool(snap["tracked"]) and self.store.settings.mouse_pause_in_games
+        if paused != m.paused:
+            m.paused = paused
+            m.sync()
         if m.dirty and time.time() - m._saved_at > 15:     # статистику пишем на диск не чаще раза в 15 с
             m.dirty, m._saved_at = False, time.time()
             self.store.save()
@@ -414,7 +418,7 @@ class MainWindow(QMainWindow):
         new = max(0, min(self.HOTKEY_MAX_LEVEL, cur + (1 if delta > 0 else -1)))
         if new == cur == 0:
             return self._banner(tr("РАЗГОН ВЫКЛ"), OFF_COLOR)
-        if new > 0 and (self.store.settings.mode != MODE_MAX or eng.override not in (None, MODE_MAX)):
+        if new > 0 and self.store.settings.mode != MODE_MAX:
             eng.set_mode(MODE_MAX)                   # разгон сам включает максимальный режим
         if new != cur:
             eng.set_oc_level(new)
@@ -422,6 +426,7 @@ class MainWindow(QMainWindow):
         pct = {1: 3, 2: 5, 3: 7, 4: 10}
         if oc["error"]:
             sub = {"admin": tr("Нужны права администратора"), "hot": tr("Разгон снят из-за перегрева"),
+                   "notemp": tr("Разгон снят: видеокарта не отдаёт температуру"),
                    "stuck": tr("Разгон НЕ снят! Перезагрузите компьютер"),
                    "locked": tr("Эта видеокарта не даёт менять частоту"),
                    "unsupported": tr("Эта видеокарта не даёт менять частоту")}.get(oc["error"], tr("Разгон не включился, см. журнал"))
@@ -665,13 +670,13 @@ class MainWindow(QMainWindow):
         self._asking = True
         if self.tray:
             self.tray.showMessage(tr("Похоже, это игра"),
-                                  tr("{proc} сильно грузит GPU. Включена максимальная производительность.", proc=ev["proc"]),
+                                  tr("{proc} сильно грузит GPU.", proc=ev["proc"]),
                                   QSystemTrayIcon.MessageIcon.Information, 5000)
         box = QMessageBox(self)
         box.setWindowTitle(tr("PlayBoosted: найдена игра"))
         box.setIcon(QMessageBox.Icon.Question)
         box.setText(tr("«{name}» (процесс {proc}) долго грузит 3D-движок GPU.\n\n"
-                       "Это игра? Если да, добавлю в список, и режим будет включаться сразу при запуске.",
+                       "Это игра? Если да, добавлю в список.",
                        name=ev["name"], proc=ev["proc"]))
         add = box.addButton(tr("Это игра, добавить"), QMessageBox.ButtonRole.AcceptRole)
         no = box.addButton(tr("Не игра, исключить"), QMessageBox.ButtonRole.DestructiveRole)

@@ -58,6 +58,7 @@ Filename: "{app}\{#AppExe}"; Description: "Запустить PlayBoosted"; Flag
 
 [UninstallRun]
 ; При удалении: закрыть программу, убрать автозапуск и задачу планировщика (если включали «Автоперезапуск»)
+Filename: "{app}\{#AppExe}"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitApp"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "KillApp"
 Filename: "{app}\{#AppExe}"; Parameters: "--cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "Cleanup"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN PlayBoostedWatchdog /F"; Flags: runhidden; RunOnceId: "DelTask"
@@ -65,11 +66,14 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN PlayBoostedAdmin /F"; F
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v PlayBoosted /f"; Flags: runhidden; RunOnceId: "DelRun"
 
 [Code]
-// Перед установкой или обновлением закрываем запущенную программу, иначе файл занят
+// Перед установкой или обновлением закрываем запущенную программу, иначе файл занят. Сначала просим выйти саму:
+// она снимет разгон, вернёт кулер и питание. Силой закрываем, только если не послушалась (или версия старая)
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   rc: Integer;
 begin
+  if FileExists(ExpandConstant('{app}\{#AppExe}')) then
+    Exec(ExpandConstant('{app}\{#AppExe}'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Result := '';
 end;

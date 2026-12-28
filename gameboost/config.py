@@ -31,13 +31,30 @@ DEFAULT_EXCLUSIONS = [
     "nvcontainer.exe", "nvidia share.exe", "nvidia overlay.exe", "radeonsoftware.exe",
 ]
 
+# магазины и лаунчеры игр: сами по себе не игры
+LAUNCHERS = [
+    "steam.exe", "epicgameslauncher.exe", "battle.net.exe", "galaxyclient.exe", "eadesktop.exe", "origin.exe",
+    "ubisoftconnect.exe", "upc.exe", "riotclientux.exe", "riotclientuxrender.exe", "rockstar-launcher.exe",
+    "xboxpcapp.exe", "itch.exe", "playnite.desktopapp.exe",
+]
+# добавлено в декабре 2026: в списках прошлых версий этого нет, дописываем один раз (см. Store.load)
+EXCLUSIONS_2026_12 = LAUNCHERS + [
+    "arc.exe", "browser.exe", "yandex.exe", "librewolf.exe", "waterfox.exe", "zen.exe", "thorium.exe",
+    "photoshop.exe", "illustrator.exe", "afterfx.exe", "adobe premiere pro.exe", "adobe media encoder.exe",
+    "lightroom.exe", "resolve.exe", "davinciresolve.exe", "capcut.exe", "figma.exe", "krita.exe", "gimp.exe",
+    "vegas180.exe", "topaz video ai.exe", "wallpaper32.exe", "wallpaper64.exe", "potplayermini64.exe", "mpv.exe",
+    "spotify.exe", "slack.exe", "handbrake.exe",
+]
+DEFAULT_EXCLUSIONS = DEFAULT_EXCLUSIONS + EXCLUSIONS_2026_12
+
 
 # Linux: имена процессов (psutil обрезает их до 15 символов), которые не считаются играми
 LINUX_EXCLUSIONS = [
     "firefox", "firefox-bin", "firefox-esr", "chrome", "chromium", "chromium-browse", "brave", "brave-browser",
     "opera", "vivaldi-bin", "microsoft-edge", "gnome-shell", "xorg", "xwayland", "plasmashell", "kwin_x11",
     "kwin_wayland", "mutter", "nautilus", "gnome-terminal-", "konsole", "code", "slack", "discord", "telegram-deskto",
-    "zoom", "teams-for-linux", "obs", "vlc", "mpv", "blender", "gimp", "thunderbird", "soffice.bin", "evince",
+    "steam", "steamwebhelper", "lutris", "heroic", "resolve", "krita", "inkscape", "kdenlive", "spotify", "zen",
+    "librewolf", "zoom", "teams-for-linux", "obs", "vlc", "mpv", "blender", "gimp", "thunderbird", "soffice.bin", "evince",
     "steamwebhelper", "steam", "gamescope", "pipewire", "wireplumber", "pulseaudio", "ollama", "lm-studio",
     "python", "python3", "playboosted", "snapd", "packagekitd", "tracker-miner-f",
 ]
@@ -67,8 +84,36 @@ def data_dir() -> Path:
 def atomic_write_json(path: Path, data) -> None:
     path = Path(path)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, ensure_ascii=False, indent=2))
+        f.flush()
+        os.fsync(f.fileno())          # иначе при внезапном отключении питания файл может остаться пустым
     os.replace(tmp, path)
+
+
+def write_with_backup(path: Path, data) -> None:
+    """Как atomic_write_json, но прошлая исправная версия остаётся рядом в .bak. Если ничего не поменялось, не пишет."""
+    path = Path(path)
+    bad = object()
+    old = read_json(path, bad)
+    if old is not bad and old == data:
+        return
+    if old is not bad:
+        try:
+            os.replace(path, path.with_suffix(path.suffix + ".bak"))
+        except OSError:
+            pass
+    atomic_write_json(path, data)
+
+
+def read_with_backup(path: Path, kind: type, default):
+    """Файл, а если он побился или пропал, запасная копия."""
+    path = Path(path)
+    for p in (path, path.with_suffix(path.suffix + ".bak")):
+        data = read_json(p, None)
+        if isinstance(data, kind):
+            return data
+    return default
 
 
 def read_json(path: Path, default):
@@ -95,13 +140,12 @@ OLD_MODES = {"auto": MODE_SAVER, "quiet": MODE_SAVER, "game": MODE_MAX}   # пр
 
 @dataclass
 class Settings:
-    mode: str = MODE_BALANCED         # режим питания, выбранный человеком (в игре сам включается максимальный)
+    mode: str = MODE_BALANCED         # режим питания, выбранный человеком; запуск игры его не меняет
     cpu_ac: int = 100                 # лимит процессора от сети, %: общий для всех режимов
     cpu_dc: int = 100                 # то же от батареи
     poll_interval: float = 2.0        # период опроса, сек
     gpu_threshold: float = 25.0       # порог нагрузки 3D-движка GPU для процесса, %
     gpu_hold_sec: float = 8.0         # сколько держать порог, чтобы счесть процесс игрой
-    release_delay_sec: float = 6.0    # пауза после закрытия игры перед возвратом режима
     live_detect: bool = True          # ловить неизвестные игры по нагрузке
     ask_unknown: bool = True          # спрашивать, добавить ли пойманную игру
     restore_on_exit: bool = True      # при выходе вернуть обычное питание
@@ -134,6 +178,7 @@ class Settings:
     mouse_blocked_total: int = 0
     mouse_blocked_today: int = 0
     mouse_day: str = ""
+    excl_ver: int = 0                 # какие пополнения списка исключений уже добавлены
 
 
 @dataclass
@@ -167,9 +212,7 @@ class Store:
     # --- загрузка / сохранение ---
     def load(self) -> None:
         with self.lock:
-            s = read_json(self.dir / "settings.json", {})
-            if not isinstance(s, dict):
-                s = {}
+            s = read_with_backup(self.dir / "settings.json", dict, {})
             known = {f.name for f in fields(Settings)}
             try:
                 self.settings = Settings(**{k: v for k, v in s.items() if k in known})
@@ -183,25 +226,30 @@ class Store:
                 self.settings.mode = MODE_BALANCED
             self.settings.oc_level = max(0, min(int(self.settings.oc_level or 0), 3))   # Critical не запоминаем
             self.games = {}
-            raw_games = read_json(self.dir / "games.json", [])
-            for g in raw_games if isinstance(raw_games, list) else []:
+            for g in read_with_backup(self.dir / "games.json", list, []):
                 try:
                     game = Game(**{k: v for k, v in g.items() if k in {f.name for f in fields(Game)}})
                     self.games[game.id] = game
                 except (TypeError, AttributeError):
                     continue
-            ex = read_json(self.dir / "exclusions.json", None)
-            if isinstance(ex, list):
+            ex = read_with_backup(self.dir / "exclusions.json", list, None)
+            if ex is not None:
                 self.exclusions = [str(x).lower() for x in ex]
-            hid = read_json(self.dir / "hidden.json", [])
-            self.hidden = set(hid) if isinstance(hid, list) else set()
+            self.hidden = set(read_with_backup(self.dir / "hidden.json", list, []))
+            if self.settings.excl_ver < 1:          # новые программы в исключения: один раз, удалённое человеком не вернётся
+                self.settings.excl_ver = 1
+                for g in list(self.games.values()):  # лаунчеры, которые скан прошлых версий принял за игры
+                    if g.source != "manual" and g.exes and all(win_basename(e).lower() in LAUNCHERS for e in g.exes):
+                        del self.games[g.id]
+                own = {win_basename(e).lower() for g in self.games.values() for e in g.exes}
+                self.exclusions += [n for n in EXCLUSIONS_2026_12 if n not in self.exclusions and n not in own]
 
     def save(self) -> None:
         with self.lock:
-            atomic_write_json(self.dir / "settings.json", asdict(self.settings))
-            atomic_write_json(self.dir / "games.json", [asdict(g) for g in self.games.values()])
-            atomic_write_json(self.dir / "exclusions.json", sorted(set(self.exclusions)))
-            atomic_write_json(self.dir / "hidden.json", sorted(self.hidden))
+            write_with_backup(self.dir / "settings.json", asdict(self.settings))
+            write_with_backup(self.dir / "games.json", [asdict(g) for g in self.games.values()])
+            write_with_backup(self.dir / "exclusions.json", sorted(set(self.exclusions)))
+            write_with_backup(self.dir / "hidden.json", sorted(self.hidden))
 
     # --- игры ---
     def add_game(self, game: Game) -> Game:
