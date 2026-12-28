@@ -377,3 +377,18 @@ def test_nvml_clock_cap_calls():
     assert dev.set_clock_cap(60) and lib.locked == [(210, 1500)]
     assert dev.set_clock_cap(0) and lib.reset == 1
     assert dev.set_clock_cap(100) and lib.reset == 2
+
+
+def test_no_overclock_in_pause_after_balanced_game(tmp_path):
+    """Игра на севшей батарее шла в сбалансированном: в паузе после её закрытия разгон включаться не должен."""
+    env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
+    env.e.set_oc_level(3)
+    env.bat = (False, 10)
+    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.tick(n=10)
+    assert env.e.applied == "balanced" and env.oc.cur == 0
+    env.stop(10)
+    env.tick(1)
+    env.e.set_smart(False)
+    assert env.e.applied == "balanced" and env.oc.cur == 0

@@ -5,7 +5,7 @@ import os
 import sys
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics
 from PySide6.QtWidgets import (QBoxLayout, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
                              QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                              QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox,
@@ -83,7 +83,7 @@ class HomePage(QWidget):
         head_row.addWidget(self.icon)
         txt = QVBoxLayout()
         txt.setSpacing(4)
-        self.title = _label("…", "big")
+        self.title = _label("…", "big", True)
         self.sub = _label("", "sub", True)
         self.games_line = _label("", "sub", True)
         txt.addWidget(self.title)
@@ -134,6 +134,10 @@ class HomePage(QWidget):
             b = QPushButton(Engine.MODE_NAMES()[key])
             b.setCheckable(True)
             b.setObjectName(obj)
+            bold = QFont("Inter")                 # у выбранной кнопки жирный текст: место под него держим всегда
+            bold.setPixelSize(13)
+            bold.setWeight(QFont.Weight.Bold)
+            b.setMinimumWidth(QFontMetrics(bold).horizontalAdvance(b.text()) + 36)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, k=key: self.mode_chosen.emit(k))
             self.group.addButton(b)
@@ -150,7 +154,7 @@ class HomePage(QWidget):
         seg_box.setLayout(seg)
         seg.setContentsMargins(0, 0, 0, 0)
         seg_box.setFixedHeight(196)
-        seg_box.setMinimumWidth(470)
+        seg_box.setMinimumWidth(590)
         cl.addWidget(seg_box)
         lay.addWidget(card)
 
@@ -217,7 +221,7 @@ class HomePage(QWidget):
 
     def resizeEvent(self, e):                    # noqa: N802
         """Узкое окно: панель управления (крутилка, кнопки) уходит под заголовок, ничего не наезжает."""
-        narrow = self.width() < 900
+        narrow = self.width() < 1080
         d = QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
         if self.card_layout.direction() != d:
             self.card_layout.setDirection(d)

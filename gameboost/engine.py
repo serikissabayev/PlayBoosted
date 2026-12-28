@@ -490,7 +490,7 @@ class Engine:
         s = self.store.settings
         if s.smart and (self.bat_low or self.oc_error == "hot"):
             return 0
-        if self.override and self.override != MODE_MAX:
+        if self.desired_mode() != MODE_MAX:
             return 0
         if s.mode == MODE_MAX and self.oc_level:
             return self.oc_level

@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
         ss = QVBoxLayout(self.side_status)
         ss.setContentsMargins(14, 10, 14, 10)
         ss.setSpacing(2)
-        self.side_title = _label("…", "h2")
+        self.side_title = _label("…", "h2", True)
         self.side_sub = _label("", "sub", True)
         ss.addWidget(self.side_title)
         ss.addWidget(self.side_sub)
