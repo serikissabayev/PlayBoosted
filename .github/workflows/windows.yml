@@ -61,6 +61,44 @@ jobs:
           choco install innosetup -y --no-progress
           call build_installer.bat
 
+      - name: Install, run, quit, uninstall
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $app = "$env:ProgramFiles\PlayBoosted\PlayBoosted.exe"
+          $log = "$env:APPDATA\PlayBoosted\gameboost.log"
+          $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+          Remove-Item "$env:APPDATA\PlayBoosted" -Recurse -Force -ErrorAction SilentlyContinue
+          # previous version, installed the old way into the user's folder
+          git fetch -q --depth 1 origin windows-build
+          cmd /c "git show FETCH_HEAD:PlayBoosted-Setup.exe > old-setup.exe"
+          Start-Process .\old-setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -Wait
+          $old = "$env:LOCALAPPDATA\Programs\PlayBoosted\PlayBoosted.exe"
+          "old copy installed: $(Test-Path $old)"
+          Start-Process .\PlayBoosted-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=setup.log" -Wait
+          if (-not (Test-Path $app)) { Get-Content setup.log -Tail 60; throw "not installed into Program Files" }
+          if (Test-Path $old) { Get-Content setup.log -Tail 60; throw "old copy was not removed" }
+          if ((Get-ItemProperty $run).PlayBoosted -notlike "*$app*") { throw "autostart: $((Get-ItemProperty $run).PlayBoosted)" }
+          $p = Start-Process $app -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { Get-Content $log -Encoding utf8 -Tail 40; throw "app exited early" }
+          $task = schtasks /Query /FO CSV | Select-String PlayBoostedAdmin
+          "admin task: $task"
+          if (-not $task) { Get-Content $log -Encoding utf8 -Tail 40; throw "no admin task from Program Files" }
+          $q = Start-Process $app -ArgumentList "--quit" -PassThru -Wait
+          Get-Content $log -Encoding utf8 -Tail 40
+          if ($q.ExitCode -ne 0 -or -not $p.HasExited) { throw "--quit failed: $($q.ExitCode)" }
+          if (Select-String -Path $log -Pattern "Traceback|CRITICAL" -Quiet) { throw "errors in log" }
+          $p = Start-Process $app -PassThru
+          Start-Sleep -Seconds 12
+          Start-Process .\PlayBoosted-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait   # update over a running app
+          if (-not $p.HasExited) { throw "update did not close the app" }
+          Start-Process "$env:ProgramFiles\PlayBoosted\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+          Start-Sleep -Seconds 8
+          if (Test-Path $app) { throw "not uninstalled" }
+          if (schtasks /Query /FO CSV | Select-String PlayBoosted) { throw "tasks left after uninstall" }
+          exit 0
+
       - name: Portable zip
         shell: pwsh
         run: Compress-Archive -Path dist\PlayBoosted\* -DestinationPath PlayBoosted-Windows-portable.zip

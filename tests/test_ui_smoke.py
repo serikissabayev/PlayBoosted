@@ -535,3 +535,26 @@ def test_mouse_hook_is_removed_during_game(ui):
     win.refresh()
     assert ctl.mouse.running
     ctl.mouse.stop()
+
+
+def test_low_battery_banner_over_the_screen(ui, monkeypatch):
+    from gameboost.ui import topmost
+    app, win, ctl, procs, eng = ui
+    minimized = []
+    monkeypatch.setattr(topmost, "minimize_foreground", lambda: minimized.append(1))
+    eng.low_battery_events.append(19)
+    win.refresh()
+    b = win._bat_banner
+    assert b.isVisible() and b._percent == "19%" and minimized == []      # поверх игры, без сворачивания
+    scr = app.primaryScreen().geometry()
+    assert abs(b.geometry().center().x() - scr.center().x()) <= 2 and b.width() > scr.width() * 0.6
+    first = b._bright
+    b._tick()
+    assert b._bright != first and not b.grab().isNull()
+    b.stop()
+    monkeypatch.setattr(topmost, "exclusive_fullscreen", lambda: True)    # поверх такой игры ничего не вывести
+    eng.low_battery_events.append(18)
+    win.refresh()
+    assert minimized == [1] and b.isVisible()
+    b.stop()
+    assert not b.isVisible()

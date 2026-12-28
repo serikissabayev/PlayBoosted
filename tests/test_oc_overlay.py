@@ -1,4 +1,8 @@
 """Разгон GPU, крутилка, оверлей и FPS (без железа: подставные бэкенды)."""
+import sys
+
+import pytest
+
 from gameboost import fps, gpuoc
 from gameboost.config import Store
 from gameboost.engine import Engine
@@ -244,6 +248,7 @@ def test_windows_admin_task_matches_this_copy(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(elevate.sys, "platform", "win32")
     monkeypatch.setattr(elevate, "_exe_and_args", lambda: (str(tmp_path / "PlayBoosted.exe"), []))
+    monkeypatch.setattr(elevate, "protected", lambda: True)
     import subprocess
     mine = f"<Command>{tmp_path / 'PlayBoosted.exe'}</Command><Arguments>--elevated</Arguments>"
     monkeypatch.setattr(subprocess, "run", lambda a, **k: calls.append(a) or R(0, mine))
@@ -254,10 +259,60 @@ def test_windows_admin_task_matches_this_copy(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "run", lambda a, **k: R(1))
     assert elevate.admin_task_ok() is False
     monkeypatch.setattr(elevate, "is_admin", lambda: True)
-    made = []
-    monkeypatch.setattr(subprocess, "run", lambda a, **k: made.append(a) or R(0 if a[1] == "/Create" else 1))
+    made, xmls = [], []
+
+    def run(a, **k):
+        made.append(a)
+        if "/XML" in a and a[1] == "/Create":
+            xmls.append(open(a[a.index("/XML") + 1], encoding="utf-16").read())
+        return R(0 if a[1] == "/Create" else 1)
+    monkeypatch.setattr(subprocess, "run", run)
     assert elevate.ensure_admin_task() is True
     create = made[-1]
     assert create[:3] == ["schtasks", "/Create", "/TN"] and create[3].startswith("PlayBoostedAdmin-")
-    assert "HIGHEST" in create and "/IT" in create
-    assert create[create.index("/TR") + 1].endswith("--elevated")
+    x = xmls[0]
+    assert "HighestAvailable" in x and "InteractiveToken" in x and "<Arguments>--elevated</Arguments>" in x
+    assert "<DisallowStartIfOnBatteries>false" in x and "<StopIfGoingOnBatteries>false" in x and "PT0S" in x
+    assert not list(tmp_path.glob("*.xml"))                 # временный файл убран
+    # из папки, куда могут писать обычные программы, тихого запуска с правами нет, а старая задача удаляется
+    monkeypatch.setattr(elevate, "protected", lambda: False)
+    made.clear()
+    assert elevate.ensure_admin_task() is False and elevate.admin_task_ok() is False
+    assert made and all(a[1] == "/Delete" for a in made)
+
+
+def test_protected_folder_check():
+    from gameboost import wintasks as w
+    exe, roots = r"C:\Program Files\PlayBoosted\PlayBoosted.exe", [r"C:\Program Files"]
+    admin, users = (0, 0, 0x1F01FF, "S-1-5-32-544"), (0, 0, 0x1200A9, "S-1-5-32-545")
+    good = lambda p: [admin, users, (0, 0x0B, 0x10000000, "S-1-3-0")]     # noqa: E731
+    assert w.is_protected(exe, roots, good)
+    assert w.is_protected(exe.upper(), roots, good)
+    assert not w.is_protected(r"C:\Users\me\AppData\Local\Programs\PlayBoosted\PlayBoosted.exe", roots, good)
+    assert not w.is_protected(r"C:\Program Files Fake\PlayBoosted.exe", roots, good)
+    assert not w.is_protected(r"C:\Program Files\..\Users\me\PlayBoosted.exe", roots, good)
+    # папка вроде Steam: внутри Program Files, но пользователям разрешена запись
+    bad = lambda p: good(p) + ([] if p.endswith(".exe") else [(0, 0x03, 0x1301BF, "S-1-5-32-545")])      # noqa: E731
+    assert not w.is_protected(exe, roots, bad)
+
+    def boom(p):
+        raise OSError("нет доступа")
+    assert not w.is_protected(exe, roots, boom)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="настоящий планировщик Windows")
+def test_real_windows_task_works_on_battery(tmp_path):
+    import subprocess
+
+    from gameboost import wintasks as w
+    name = "PlayBoostedTest"
+    try:
+        assert w.create_task(name, w.task_xml(r"C:\Windows\System32\cmd.exe", "/c exit & rem", w.user_id(), every_min=5))
+        x = subprocess.run(["schtasks", "/Query", "/TN", name, "/XML"], capture_output=True, text=True).stdout
+        assert "<StopIfGoingOnBatteries>false" in x and "<DisallowStartIfOnBatteries>false" in x and "PT5M" in x
+    finally:
+        subprocess.run(["schtasks", "/Delete", "/TN", name, "/F"], capture_output=True)
+    assert w.is_protected(r"C:\Program Files\Windows Defender\MpCmdRun.exe")
+    f = tmp_path / "a.exe"
+    f.write_bytes(b"x")
+    assert not w.is_protected(str(f)) and not w.is_protected(str(f), roots=[str(tmp_path)])

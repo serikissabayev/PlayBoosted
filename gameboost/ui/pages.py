@@ -130,7 +130,7 @@ class HomePage(QWidget):
                 (MODE_SAVER, "segQuiet", tr("Тот же режим экономии энергии, что в самой системе")),
                 (MODE_BALANCED, "segBalanced", tr("Тот же сбалансированный режим, что в самой системе")),
                 (MODE_MAX, "seg", tr("Тот же режим максимальной производительности, что в самой системе. "
-                                     "Разгон работает только в нём"))):
+                                     "Разгон работает только в нём. Когда игра закрыта, сменяется сбалансированным"))):
             b = QPushButton(Engine.MODE_NAMES()[key])
             b.setCheckable(True)
             b.setObjectName(obj)
@@ -241,7 +241,7 @@ class HomePage(QWidget):
             self.mode_chosen.emit(MODE_MAX)
             self.notice.emit(tr("Включена максимальная производительность: разгон работает в ней"))
         elif self._oc_snap.get("smart_game", False):
-            self.notice.emit(tr("Запомнил разгон для этой игры: дальше он будет включаться сам") if level
+            self.notice.emit(tr("Запомнил разгон для этой игры: он включится сам, когда в ней выбран максимальный режим") if level
                              else tr("Для этой игры разгон больше не включается"))
         self.oc_changed.emit(level)
 

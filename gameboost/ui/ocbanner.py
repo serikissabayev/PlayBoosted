@@ -119,3 +119,82 @@ class OcBanner(QWidget):
             p.setPen(QColor(226, 232, 240))
             p.drawText(QRectF(0, top + fm.height(), self.width(), fs.height()), Qt.AlignmentFlag.AlignCenter, self._sub)
         p.end()
+
+
+class LowBatteryBanner(QWidget):
+    """Огромное мигающее предупреждение по центру экрана: батарея садится. Клики и фокус не перехватывает."""
+    SHOW_MS = 10000
+    BLINK_MS = 600                 # меньше двух вспышек в секунду: чаще опасно для людей с эпилепсией
+    COLOR = "#f43f5e"
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint |
+                         Qt.WindowType.Tool | Qt.WindowType.WindowTransparentForInput |
+                         Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._title, self._percent, self._sub, self._bright = "", "", "", True
+        from . import topmost
+        self._topmost = topmost
+        self._blink = QTimer(self)
+        self._blink.setInterval(self.BLINK_MS)
+        self._blink.timeout.connect(self._tick)
+        self._hold = QTimer(self)
+        self._hold.setSingleShot(True)
+        self._hold.timeout.connect(self.stop)
+
+    def show_warning(self, title: str, percent: int, sub: str) -> None:
+        self._title, self._percent, self._sub, self._bright = title, f"{percent}%", sub, True
+        scr = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if scr is not None:
+            g = scr.geometry()
+            w, h = round(g.width() * 0.7), round(g.height() * 0.6)
+            self.setGeometry(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2, w, h)
+        else:
+            self.resize(1200, 600)
+        self.show()
+        self.raise_()
+        self._topmost.prepare(self)
+        self._blink.start()
+        self._hold.start(self.SHOW_MS)
+
+    def stop(self) -> None:
+        self._blink.stop()
+        self._hold.stop()
+        self.hide()
+
+    def _tick(self) -> None:
+        self._bright = not self._bright
+        self._topmost.raise_top(self)
+        self.update()
+
+    def _font(self, share: float, weight, text: str) -> QFont:
+        """Шрифт высотой в долю окна, но не шире окна."""
+        f = QFont(self.font())
+        f.setWeight(weight)
+        px = max(12, round(self.height() * share))
+        f.setPixelSize(px)
+        room, width = self.width() * 0.9, QFontMetrics(f).horizontalAdvance(text)
+        if width > room:
+            f.setPixelSize(max(12, int(px * room / width)))
+        return f
+
+    def paintEvent(self, ev):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        col = QColor(self.COLOR)
+        p.setPen(QPen(col, 6))
+        p.setBrush(col if self._bright else QColor(8, 10, 16, 235))
+        p.drawRoundedRect(r, 40, 40)
+        ink = QColor("#ffffff") if self._bright else col
+        h = self.height()
+        for text, top, share, weight, c in (
+                (self._title, 0.08, 0.13, QFont.Weight.Black, ink),
+                (self._percent, 0.24, 0.42, QFont.Weight.Black, ink),
+                (self._sub, 0.76, 0.075, QFont.Weight.DemiBold, QColor("#ffffff"))):
+            p.setFont(self._font(share, weight, text))
+            p.setPen(c)
+            p.drawText(QRectF(0, h * top, self.width(), h * share * 1.25), Qt.AlignmentFlag.AlignCenter, text)
+        p.end()

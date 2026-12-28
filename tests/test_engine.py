@@ -262,16 +262,76 @@ def test_three_modes_match_the_system_ones(env):
         env.eng.set_mode("auto")
 
 
-@pytest.mark.parametrize("base,overlay", [("saver", OVERLAY_EFFICIENCY), ("balanced", OVERLAY_BALANCED),
-                                          ("max", OVERLAY_PERFORMANCE)])
-def test_game_does_not_change_chosen_mode(env, base, overlay):
+@pytest.mark.parametrize("base,after", [("saver", "saver"), ("balanced", "balanced"), ("max", "balanced")])
+def test_mode_during_and_after_game(env, base, after):
+    """Запуск игры режим не трогает. После игры максимальный сменяется сбалансированным, остальные остаются."""
     env.eng.set_mode(base)
     n = len(env.power.history)
     play(env)
     step(env, 10)
+    assert env.eng.applied == base and len(env.power.history) == n
     del env.procs[10]
+    step(env, 2)
+    assert env.eng.applied == base                        # вдруг лаунчер перезапускает игру
+    step(env, 3)
+    assert env.eng.applied == after and env.store.settings.mode == after
+
+
+def test_quick_relaunch_or_new_choice_cancels_reset(env):
+    env.eng.set_mode("max")
+    play(env)
+    del env.procs[10]
+    step(env, 1)
+    env.procs[11] = ProcInfo(11, "cool.exe", GAME_EXE, 900.0)
     step(env, 10)
-    assert last_overlay(env) == overlay and env.eng.applied == base and len(env.power.history) == n
+    assert env.eng.applied == "max"
+    del env.procs[11]
+    step(env, 1)
+    env.eng.set_mode("max")                               # человек сам выбрал максимальный уже после игры
+    step(env, 10)
+    assert env.eng.applied == "max"
+
+
+def test_unlisting_running_game_is_not_closing_it(env):
+    env.eng.set_mode("max")
+    play(env)
+    env.store.remove_game(make_id(GAME_EXE))
+    step(env, 10)
+    assert not env.eng.tracked and env.eng.applied == "max"
+
+
+def test_game_closed_while_app_was_down(env):
+    env.eng.set_mode("max")
+    play(env)
+    env.procs.clear()
+    eng2 = Engine(env.store, DryRunPower(), FakeGpuMonitor(), lister=lambda: [], clock=env.clock,
+                  state_file=env.tmp / "state.json")
+    eng2.start()
+    for _ in range(5):
+        env.clock.adv(2)
+        eng2.tick()
+    assert eng2.applied == "balanced"
+
+
+def test_low_battery_warning_once_per_discharge(env):
+    bat = [(False, 21)]
+    env.eng.battery_probe = lambda: bat[0]
+    env.store.settings.smart = False                      # предупреждение от умного режима не зависит
+    step(env, 3)
+    ev = env.eng.low_battery_events
+    assert not ev
+    bat[0] = (False, 19)
+    step(env, 5)
+    bat[0] = (False, 20)
+    step(env)
+    bat[0] = (False, 12)
+    step(env, 5)
+    assert list(ev) == [19]
+    bat[0] = (True, 12)
+    step(env)
+    bat[0] = (False, 12)
+    step(env, 3)
+    assert list(ev) == [19, 12]
 
 
 def test_choice_during_game_stays_after_it(env):

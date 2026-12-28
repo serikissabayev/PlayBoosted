@@ -6,7 +6,7 @@
 
 **Из пакета** (рекомендуется):
 
-    sudo apt install ./PlayBoosted_1.0.0_amd64.deb
+    sudo apt install ./PlayBoosted_1.1.0_amd64.deb
 
 Запуск: значок «PlayBoosted» в меню приложений или команда `playboosted`.
 

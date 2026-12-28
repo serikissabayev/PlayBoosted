@@ -78,43 +78,57 @@ def task_xml_command(xml: str) -> tuple[str, str]:
     return (unq(cmd.group(1)) if cmd else "", unq(arg.group(1)) if arg else "")
 
 
-def admin_task_ok() -> bool:
-    """Задача есть и запускает именно эту копию программы."""
-    if sys.platform != "win32":
-        return False
+def protected() -> bool:
+    """Программа стоит в Program Files: обычная программа её не подменит, поэтому запуск с правами без вопросов безопасен."""
+    from .. import wintasks
+    return wintasks.frozen_protected()
+
+
+def _task_query() -> str:
     import subprocess
     try:
         r = subprocess.run(["schtasks", "/Query", "/TN", ADMIN_TASK, "/XML"], capture_output=True, text=True,
                            creationflags=_NOWIN, timeout=10)
+        return r.stdout if r.returncode == 0 else ""
     except Exception:  # noqa: BLE001
+        return ""
+
+
+def admin_task_ok() -> bool:
+    """Задача есть, запускает именно эту копию программы, и папку этой копии нельзя подменить."""
+    if sys.platform != "win32" or not protected():
         return False
-    if r.returncode != 0:
+    xml = _task_query()
+    if not xml:
         return False
-    cmd, args = task_xml_command(r.stdout)
+    cmd, args = task_xml_command(xml)
     exe, extra = _exe_and_args()
     same = os.path.normcase(os.path.abspath(cmd)) == os.path.normcase(os.path.abspath(exe))
-    owner = task_xml_user(r.stdout)
+    owner = task_xml_user(xml)
     mine = not owner or owner in current_user_ids()      # задача должна запускать программу от МОЕГО имени
     return same and mine and all(a in args for a in extra)
 
 
 def ensure_admin_task() -> bool:
     """Вызывается в копии с правами: создаёт или обновляет задачу (путь к программе мог смениться)."""
-    if sys.platform != "win32" or not is_admin() or admin_task_ok():
+    if sys.platform != "win32" or not is_admin():
+        return False
+    from .. import wintasks
+    if not protected():                          # из общей папки файл мог бы подменить кто угодно и получить права
+        delete_admin_task()
+        return False
+    if admin_task_ok() and "<StopIfGoingOnBatteries>false" in _task_query():
         return False
     import subprocess
     exe, extra = _exe_and_args()
-    tr_line = subprocess.list2cmdline([exe] + extra + ["--elevated"])
     try:                                        # старая общая задача мешала второму пользователю: убираем
         subprocess.run(["schtasks", "/Delete", "/TN", LEGACY_ADMIN_TASK, "/F"], capture_output=True, text=True,
                        creationflags=_NOWIN, timeout=10)
     except Exception:  # noqa: BLE001
         pass
     try:
-        r = subprocess.run(["schtasks", "/Create", "/TN", ADMIN_TASK, "/TR", tr_line, "/SC", "ONCE", "/ST", "00:00",
-                            "/RL", "HIGHEST", "/IT", "/F"], capture_output=True, text=True, creationflags=_NOWIN,
-                           timeout=15)
-        return r.returncode == 0
+        xml = wintasks.task_xml(exe, subprocess.list2cmdline(extra + ["--elevated"]), wintasks.user_id(), highest=True)
+        return wintasks.create_task(ADMIN_TASK, xml, os.path.dirname(exe))
     except Exception:  # noqa: BLE001
         return False
 

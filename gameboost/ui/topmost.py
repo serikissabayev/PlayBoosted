@@ -69,3 +69,21 @@ def exclusive_fullscreen() -> bool:
         return state.value == QUNS_RUNNING_D3D_FULL_SCREEN
     except Exception:  # noqa: BLE001
         return False
+
+
+def minimize_foreground() -> bool:
+    """Свернуть окно, которое сейчас на переднем плане (игру)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        u.GetForegroundWindow.restype = ctypes.c_void_p
+        u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        hwnd = u.GetForegroundWindow()
+        if not hwnd:
+            return False
+        u.ShowWindow(hwnd, 6)                          # SW_MINIMIZE
+        return True
+    except Exception:  # noqa: BLE001
+        return False

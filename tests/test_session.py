@@ -170,6 +170,7 @@ def test_admin_task_of_another_user_is_not_used(monkeypatch, tmp_path):
     exe = str(tmp_path / "PlayBoosted.exe")
     monkeypatch.setattr(elevate.sys, "platform", "win32")
     monkeypatch.setattr(elevate, "_exe_and_args", lambda: (exe, []))
+    monkeypatch.setattr(elevate, "protected", lambda: True)
     monkeypatch.setattr(elevate, "current_user_ids", lambda: {"serik", "desktop\\serik", "s-1-5-21-1-2-3-1001"})
     xml = ("<Principals><Principal id='Author'><UserId>{u}</UserId><LogonType>InteractiveToken</LogonType>"
            "</Principal></Principals><Exec><Command>{e}</Command><Arguments>--elevated</Arguments></Exec>")

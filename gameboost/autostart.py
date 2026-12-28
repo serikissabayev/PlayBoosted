@@ -177,18 +177,20 @@ def set_watchdog(enabled: bool) -> bool:
     flags = 0x08000000
     try:
         for old in (LEGACY_TASK, OLD_SHARED_TASK):
-            subprocess.run(["schtasks", "/Delete", "/TN", old, "/F"], capture_output=True, text=True, creationflags=flags)
+            subprocess.run(["schtasks", "/Delete", "/TN", old, "/F"], capture_output=True, text=True, creationflags=flags,
+                           timeout=20)
         if enabled:
-            # /IT: только в сеансе этого пользователя, когда он вошёл (никогда в служебной сессии 0)
-            r = subprocess.run(["schtasks", "/Create", "/TN", TASK, "/TR", _cmdline(), "/SC", "MINUTE",
-                                "/MO", "5", "/IT", "/F"], capture_output=True, text=True, creationflags=flags)
+            from . import wintasks
+            cmd = launch_command()                # от имени человека, в его сеансе (никогда в служебной сессии 0)
+            protected = wintasks.frozen_protected()
+            from .ui.elevate import is_admin
+            return wintasks.create_task(
+                TASK, wintasks.task_xml(cmd[0], subprocess.list2cmdline(cmd[1:]), wintasks.user_id(), every_min=5),
+                os.path.dirname(sys.executable) if protected and is_admin() else None)
         else:
-            r = subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], capture_output=True,
-                               text=True, creationflags=flags)
+            subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], capture_output=True, text=True,
+                           creationflags=flags, timeout=20)
             return True  # если задачи не было, это тоже нормально
-        if r.returncode != 0:
-            log.warning("schtasks: %s", r.stderr or r.stdout)
-        return r.returncode == 0
     except Exception as e:  # noqa: BLE001
         log.warning("watchdog: %s", e)
         return False

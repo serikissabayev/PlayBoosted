@@ -2,7 +2,7 @@
 ; Собирается командой build_installer.bat
 
 #define AppName "PlayBoosted"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppExe "PlayBoosted.exe"
 
 [Setup]
@@ -16,10 +16,12 @@ AppPublisher=PlayBoosted
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-; По умолчанию ставим только для текущего пользователя (без прав администратора, в %LOCALAPPDATA%\Programs).
-; В начале установки появится окно «для всех пользователей или только для меня».
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+; Ставим в Program Files: там файлы программы не может подменить обычная программа, поэтому запуск с правами
+; администратора (нужен для разгона) без вопросов безопасен. Разрешение Windows спрашивается при установке.
+PrivilegesRequired=admin
+UsedUserAreasWarning=no
+; прошлые версии стояли в папке пользователя: её путь не повторяем
+UsePreviousAppDir=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=Output
@@ -48,12 +50,11 @@ Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\Удалить {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
-[Registry]
-; Автозапуск той же записью, которую использует и сама программа (галочка в Настройках), поэтому они не конфликтуют
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "PlayBoosted"; \
-  ValueData: """{app}\{#AppExe}"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
-
 [Run]
+; задача прошлой версии могла запускать с правами файл из папки пользователя: убираем её сразу
+Filename: "{app}\{#AppExe}"; Parameters: "--drop-admin-task"; Flags: runhidden waituntilterminated
+; автозапуск включает сама программа, от имени человека, который ставит (та же запись, что галочка в Настройках)
+Filename: "{app}\{#AppExe}"; Parameters: "--autostart-on"; Flags: runhidden waituntilterminated runasoriginaluser; Tasks: autostart
 Filename: "{app}\{#AppExe}"; Description: "Запустить PlayBoosted"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -66,6 +67,30 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN PlayBoostedAdmin /F"; F
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v PlayBoosted /f"; Flags: runhidden; RunOnceId: "DelRun"
 
 [Code]
+const
+  OldKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A8D91872-C678-4921-AE72-06F04D85E84F}_is1';
+
+// Прошлые версии ставились в папку пользователя. Удаляем такую копию её же удалением, без прав администратора:
+// файл лежит в общей папке, с правами его запускать нельзя. Настройки и список игр остаются.
+procedure RemoveOldUserCopy;
+var
+  cmd: String;
+  rc, i: Integer;
+begin
+  if not RegQueryStringValue(HKCU, OldKey, 'UninstallString', cmd) then
+    exit;
+  cmd := RemoveQuotes(cmd);
+  if not FileExists(cmd) then
+    exit;
+  if ExecAsOriginalUser(cmd, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, rc) then
+    for i := 1 to 60 do
+    begin
+      if not RegKeyExists(HKCU, OldKey) then
+        break;
+      Sleep(500);
+    end;
+end;
+
 // Перед установкой или обновлением закрываем запущенную программу, иначе файл занят. Сначала просим выйти саму:
 // она снимет разгон, вернёт кулер и питание. Силой закрываем, только если не послушалась (или версия старая)
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -75,6 +100,7 @@ begin
   if FileExists(ExpandConstant('{app}\{#AppExe}')) then
     Exec(ExpandConstant('{app}\{#AppExe}'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  RemoveOldUserCopy;
   Result := '';
 end;
 

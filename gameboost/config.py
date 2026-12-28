@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 APP_NAME = "PlayBoosted"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 DEFAULT_EXCLUSIONS = [
     # браузеры и веб-оболочки
@@ -178,6 +178,7 @@ class Settings:
     mouse_blocked_total: int = 0
     mouse_blocked_today: int = 0
     mouse_day: str = ""
+    tasks_ver: int = 0                # задача «Автоперезапуск» пересоздана с работой от батареи
     excl_ver: int = 0                 # какие пополнения списка исключений уже добавлены
 
 

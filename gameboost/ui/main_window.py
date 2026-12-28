@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         self._hotkey.triggered.connect(self._hotkey_fired)
         self._hotkey.start()
         self._oc_banner = None
+        self._bat_banner = None
         if sys.platform != "win32":      # запасной вариант: сочетания работают хотя бы в окне программы
             from PySide6.QtGui import QKeySequence, QShortcut
             self._scs = []
@@ -332,6 +333,8 @@ class MainWindow(QMainWindow):
             self._hotkey.stop()
             if self._oc_banner is not None:
                 self._oc_banner.hide()
+            if self._bat_banner is not None:
+                self._bat_banner.stop()
         except Exception:  # noqa: BLE001
             pass
         if self.tray:
@@ -387,6 +390,8 @@ class MainWindow(QMainWindow):
             else:
                 self._ask_unknown(ev)
         eng = self.ctl.engine
+        while eng.low_battery_events:
+            self._low_battery(eng.low_battery_events.popleft())
         while eng.smart_notes:
             self._smart_note(eng.smart_notes.popleft())
 
@@ -399,6 +404,19 @@ class MainWindow(QMainWindow):
             self.oc_step(-1)
 
     HOTKEY_MAX_LEVEL = 3                 # Critical требует подтверждения в окне, с клавиатуры не включается
+
+    # Предупреждение о заряде рисуется поверх игры. Сворачиваем только игру в настоящем полноэкранном режиме, поверх
+    # которой ничего не вывести. True = сворачивать любую (из-за этого можно проиграть, а часть игр вылетает)
+    MINIMIZE_ALWAYS = False
+
+    def _low_battery(self, percent: int):
+        from . import topmost
+        from .ocbanner import LowBatteryBanner
+        if self._bat_banner is None:
+            self._bat_banner = LowBatteryBanner()
+        if topmost.exclusive_fullscreen() or (self.MINIMIZE_ALWAYS and self.ctl.engine.tracked):
+            topmost.minimize_foreground()
+        self._bat_banner.show_warning(tr("БАТАРЕЯ САДИТСЯ"), percent, tr("Подключите зарядку"))
 
     def _banner(self, text: str, color: str, sub: str = ""):
         from .ocbanner import OcBanner

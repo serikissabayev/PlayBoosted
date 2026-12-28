@@ -33,7 +33,9 @@ SYSTEM_DIRS_LINUX = ("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/libexec
 
 GRACE_SEC = 4.0          # короткие провалы нагрузки не сбрасывают таймер "горячего" процесса
 RETRY_APPLY_SEC = 10.0   # пауза между повторами, если питание не удалось переключить
+OC_COOL_C = 75           # после перегрева разгон возвращается, только когда видеокарта остыла до этой
 BLIND_SEC = 30.0         # столько ждём пропавшую температуру, потом снимаем разгон и тихий кулер
+AFTER_GAME_SEC = 6.0     # игра закрыта: ждём столько, вдруг её перезапускает лаунчер, потом всё сбрасываем
 SETTLE_SEC = 15.0        # после смены сети/батареи система сама переставляет режим: это не выбор человека
 
 MODE_OVERLAY = {MODE_SAVER: OVERLAY_EFFICIENCY, MODE_BALANCED: OVERLAY_BALANCED, MODE_MAX: OVERLAY_PERFORMANCE}
@@ -111,6 +113,9 @@ class Engine:
         self._fan_blind_at: float | None = None
         self._pause_retry_at = 0.0
         self._oc_read = False
+        self._closed_at: float | None = None      # когда закрылась последняя игра (None: сбрасывать нечего)
+        self.low_battery_events: deque[int] = deque()   # окну: показать большое предупреждение, внутри процент заряда
+        self._battery_warned = False
         self._oc_in_game = False
         self._snap: dict | None = None            # последний снимок для окна: отдаём его, пока движок занят
         self._looping = False                     # идёт фоновый опрос: окну хватает списка из последнего шага
@@ -151,6 +156,8 @@ class Engine:
                 if p and abs(p.ctime - trk.ctime) < 2:
                     self.tracked[trk.pid] = trk
                     self._log(tr("Восстановлена игра после перезапуска: {label} (PID {pid})", label=trk.label, pid=trk.pid))
+            if st.get("tracked") and not self.tracked:
+                self._closed_at = now             # игра закрылась, пока программа не работала
             if self.oc_stuck:                     # прошлый запуск упал или был убит с нашим разгоном: снимаем сразу,
                 self._oc_off()                    # а если не выйдет, повторяем каждый тик до подтверждения
             if self.store.settings.clock_dirty and self._clear_cap():   # ограничение частоты от прошлых версий программы
@@ -299,6 +306,7 @@ class Engine:
                     changed = True
                     self._log(tr("Игра закрыта: {label} (PID {pid})", label=t.label, pid=pid))
                     self._smart_game_closed(t)
+                    self._closed_at = now
 
             # 2. игры из списка: запоминаем сразу. Название подтягиваем из списка на каждом шаге,
             #    поэтому переименование и удаление игры из списка действуют на уже запущенный процесс
@@ -328,6 +336,8 @@ class Engine:
             if s.live_detect:
                 changed |= self._live(procs, util, now)
 
+            self._after_game(now)
+            self._battery_warning()
             # 4. умный режим: батарея, перегрев, сбои драйвера
             self._smart_tick(now)
             # 5. режим питания
@@ -336,6 +346,34 @@ class Engine:
             self._sync_fan(now)
             if changed:
                 self._save_state()
+
+    def _after_game(self, now: float) -> None:
+        """Все игры закрыты: максимальный режим сменяется сбалансированным, разгон снимается полностью, чтобы
+        компьютер перестал шуметь. Экономный не трогаем. Новый выбор человека отменяет сброс."""
+        if self.tracked:
+            self._closed_at = None
+        if self._closed_at is None or now - self._closed_at < AFTER_GAME_SEC:
+            return
+        self._closed_at = None
+        if self.store.settings.mode == MODE_MAX:
+            self._choose(MODE_BALANCED)
+            self._fail_at = None
+            self._log(tr("Игра закрыта: включён сбалансированный режим, разгон снят"))
+
+    def _battery_warning(self) -> None:
+        """Заряд упал ниже 20%: одно большое предупреждение за разрядку (до следующего подключения к сети)."""
+        try:
+            bat = self.battery_probe()
+        except Exception:  # noqa: BLE001
+            return
+        if bat is None:
+            return
+        if bat[0]:
+            self._battery_warned = False
+        elif smartmod.low_battery(bat) and not self._battery_warned:
+            self._battery_warned = True
+            self.low_battery_events.append(int(bat[1]))
+            self._log(tr("Осталось мало заряда: {p}%", p=int(bat[1])))
 
     def _live(self, procs, util, now) -> bool:
         s = self.store.settings
@@ -378,6 +416,7 @@ class Engine:
     def _choose(self, mode: str) -> None:
         """Человек выбрал режим, у нас или в самой системе: он запоминается и действует до следующего выбора."""
         self.store.settings.mode = mode
+        self._closed_at = None
         self._keep_max = mode == MODE_MAX and self.bat_low and bool(self.tracked)
         if mode != MODE_MAX and self.oc_level:    # разгон работает только в максимальном: снимается, ручка на OFF
             self.oc_level = 0
@@ -598,7 +637,7 @@ class Engine:
                 t = self.oc.temperature() if hasattr(self.oc, "temperature") else None
             except Exception:  # noqa: BLE001
                 t = None
-            if not self.tracked or (t is not None and t < 75 and now - self._hot_at >= 120):
+            if (t is None or t < OC_COOL_C) and (not self.tracked or (t is not None and now - self._hot_at >= 120)):
                 self.oc_error = ""
         # сбой драйвера во время игры с разгоном
         if self.oc_applied > 0 and now - self._tdr_at >= 15:
@@ -727,6 +766,15 @@ class Engine:
         if want == self.oc_applied and not self.oc_stuck:
             return
         if self._oc_fail_at is not None and now - self._oc_fail_at < RETRY_APPLY_SEC * 3:
+            return
+        try:                                         # горячую видеокарту не разгоняем даже на секунду
+            t = self.oc.temperature() if hasattr(self.oc, "temperature") else None
+        except Exception:  # noqa: BLE001
+            t = None
+        if t is not None and t >= (OC_COOL_C if self.oc_error == "hot" else gpuoc.TEMP_LIMIT_C):
+            if self.oc_error != "hot":
+                self._log(tr("Разгон GPU подождёт: видеокарта нагрета до {t}°C", t=t))
+            self.oc_error, self._hot_at = "hot", now
             return
         pct = gpuoc.LEVEL_PERCENT[want]
         if not self.store.settings.oc_dirty:         # метка на диск ДО разгона: после падения будем знать, что снимать
@@ -865,6 +913,7 @@ class Engine:
     def set_oc_level(self, level: int) -> None:
         with self.lock:
             level = max(0, min(int(level), 4))
+            self._closed_at = None                # человек крутит разгон сам: сброс после игры отменяется
             games = self._smart_games() if self.store.settings.smart else []
             for g in games:                       # запоминаем уровень для запущенной игры; ручной выбор главнее
                 g.oc_level = min(level, 3)

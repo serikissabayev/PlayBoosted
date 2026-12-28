@@ -207,6 +207,8 @@ def _main() -> int:
     ap.add_argument("--no-glass", action="store_true", help="выключить полупрозрачность окна")
     ap.add_argument("--elevated", action="store_true", help="служебный: запуск после повышения прав")
     ap.add_argument("--cleanup", action="store_true", help="убрать автозапуск, вернуть питание и выйти (для удаления программы)")
+    ap.add_argument("--autostart-on", action="store_true", help="служебный: установщик включает автозапуск")
+    ap.add_argument("--drop-admin-task", action="store_true", help="служебный: убрать задачу запуска с правами")
     ap.add_argument("--quit", action="store_true", help="попросить запущенную программу закрыться и дождаться (для установщика)")
     ap.add_argument("--selftest", action="store_true", help="текстовая проверка без окна")
     args = ap.parse_args()
@@ -220,6 +222,13 @@ def _main() -> int:
         log.info("cleanup: %s", cleanup.run())
         return 0
 
+    if args.autostart_on:
+        from gameboost import autostart
+        return 0 if autostart.set_autostart(True) else 1
+    if args.drop_admin_task:
+        from gameboost.ui import elevate
+        elevate.delete_admin_task()
+        return 0
     if args.quit:
         return quit_running()
     if args.elevated:
@@ -340,6 +349,11 @@ def _main() -> int:
     if sys.platform == "win32":           # копия с правами: дальше запускаться с ними без окна UAC
         from gameboost.ui import elevate
         QTimer.singleShot(3000, elevate.ensure_admin_task)
+        if store.settings.watchdog and store.settings.tasks_ver < 1:      # старая задача не работала от батареи
+            from gameboost import autostart
+            store.settings.tasks_ver = 1
+            store.save()
+            QTimer.singleShot(4000, lambda: autostart.set_watchdog(True))
     from gameboost.config import APP_VERSION
     log.info("PlayBoosted %s запущен", APP_VERSION)
     _quit_on_signals(app)

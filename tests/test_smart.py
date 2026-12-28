@@ -127,7 +127,8 @@ def test_per_game_overclock(tmp_path):
     assert env.e.snapshot()["oc"]["applied"] == 2 and env.oc.cur == 150
     env.stop(10)
     env.tick(n=5)
-    assert env.oc.cur == 0                             # игра закрыта — разгон снят
+    assert env.oc.cur == 0 and env.e.applied == "balanced"      # игра закрыта — разгон снят
+    env.e.set_mode("max")
     env.run(11, r"C:\Games\cyber\cyber.exe", 5.0)
     env.tick()
     assert env.oc.cur == 150                           # снова запустил — разгон сам
@@ -466,3 +467,36 @@ def test_overclock_in_game_stays_with_the_game(tmp_path):
     env.stop(10)
     env.tick(n=3)
     assert env.oc.cur == 0
+
+
+def test_after_game_everything_is_quiet(tmp_path):
+    """Разгон, включённый до игры, после неё тоже снимается, и ручка стоит на OFF."""
+    env = Env(tmp_path, games=[_game()])
+    env.e.set_mode("max")
+    env.e.set_oc_level(3)
+    env.run(10, r"C:\Games\cyber\cyber.exe")
+    env.tick()
+    assert env.oc.cur == 210
+    env.stop(10)
+    env.tick(n=5)
+    snap = env.e.snapshot()
+    assert env.oc.cur == 0 and snap["effective"] == "balanced" and snap["oc"]["level"] == 0
+    assert env.store.settings.oc_level == 0
+
+
+def test_hot_card_is_not_overclocked_even_for_a_second(tmp_path):
+    for smart in (True, False):
+        env = Env(tmp_path / str(smart), smart=smart)
+        env.e.set_mode("max")
+        env.oc.temp = 90
+        applied = []
+        real = env.oc.apply
+        env.oc.apply = lambda pct, real=real, applied=applied: applied.append(pct) or real(pct)
+        env.e.set_oc_level(2)
+        env.tick(n=3)
+        env.oc.temp = 80                                # ещё не остыла
+        env.tick(n=3)
+        assert applied == [] and env.e.oc_error == "hot"
+        env.oc.temp = 60
+        env.tick(n=2)
+        assert applied == [5] and env.oc.cur == 150
