@@ -13,6 +13,8 @@ import threading
 import time
 from collections import deque
 
+from .safeenv import sysexe
+
 log = logging.getLogger("gameboost.sensors")
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -42,11 +44,12 @@ def parse_nvidia_smi(text: str) -> dict | None:
 
 
 def find_nvidia_smi() -> str | None:
-    p = shutil.which("nvidia-smi")
-    if p:
-        return p
-    for c in (os.path.expandvars(r"%SystemRoot%\System32\nvidia-smi.exe"),
-              os.path.expandvars(r"%ProgramFiles%\NVIDIA Corporation\NVSMI\nvidia-smi.exe")):
+    """Windows: только системные папки. В PATH чужой файл с таким именем мог бы запуститься с нашими правами."""
+    if sys.platform != "win32":
+        return shutil.which("nvidia-smi")
+    from .safeenv import program_files
+    for c in [sysexe("nvidia-smi")] + [os.path.join(d, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
+                                       for d in program_files()]:
         if os.path.exists(c):
             return c
     return None
@@ -97,6 +100,7 @@ def read_cpu_freq() -> tuple[float | None, float | None]:
 
 # ------------------------------------------------------------------ LibreHardwareMonitor + батарея (один вызов PowerShell)
 PS_SCRIPT = r"""
+$env:PSModulePath="$PSHOME\Modules"
 $o=@{}
 try{$o.lhm=@(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop |
   Where-Object {$_.SensorType -in 'Temperature','Power'} | Select-Object Name,SensorType,Value,Parent,Identifier)}catch{}
@@ -160,7 +164,7 @@ def read_extra() -> dict:
     if sys.platform != "win32":
         return parse_extra("")
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", PS_SCRIPT],
+        r = subprocess.run([sysexe("powershell"), "-NoProfile", "-NonInteractive", "-Command", PS_SCRIPT],
                            capture_output=True, text=True, timeout=8, creationflags=NO_WINDOW, errors="replace")
         return parse_extra(r.stdout)
     except Exception:  # noqa: BLE001

@@ -145,8 +145,12 @@ class NvidiaSmiGpuMonitor(GpuMonitor):
     def _run():
         try:
             flags = 0x08000000 if sys.platform == "win32" else 0
-            r = subprocess.run(["nvidia-smi", "pmon", "-c", "1", "-s", "u"], capture_output=True,
-                               text=True, timeout=8, creationflags=flags)
+            from .sensors import find_nvidia_smi
+            exe = find_nvidia_smi()
+            if exe is None:
+                return None
+            r = subprocess.run([exe, "pmon", "-c", "1", "-s", "u"], capture_output=True,
+                               text=True, errors="replace", timeout=8, creationflags=flags)
             return r.stdout if r.returncode == 0 else None
         except Exception:  # noqa: BLE001
             return None

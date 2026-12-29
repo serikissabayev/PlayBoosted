@@ -13,4 +13,14 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/opt/playboosted/pb-helper</annotate>
   </action>
+  <action id="com.playboosted.setup">
+    <description>PlayBoosted: allow Radeon overclocking or ThinkPad fan control</description>
+    <message>PlayBoosted needs your password to change a driver boot option</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/playboosted/pb-setup</annotate>
+  </action>
 </policyconfig>

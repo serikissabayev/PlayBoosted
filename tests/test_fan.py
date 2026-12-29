@@ -326,9 +326,9 @@ def test_reboot_hint_when_conf_written(tmp_path, monkeypatch):
 
 def test_helper_fan_enable(monkeypatch):
     from gameboost import roothelper
-    monkeypatch.setattr(roothelper, "call", lambda *a: (0, "reboot"))
+    monkeypatch.setattr(roothelper, "call", lambda *a, **k: (0, "reboot"))
     assert roothelper.fan_enable() == "reboot"
-    monkeypatch.setattr(roothelper, "call", lambda *a: (126, ""))
+    monkeypatch.setattr(roothelper, "call", lambda *a, **k: (126, ""))
     assert roothelper.fan_enable() == "admin"
     monkeypatch.setattr(roothelper.os, "geteuid", lambda: 0, raising=False)
     assert roothelper.main(["fan-enable", "2"]) == 2

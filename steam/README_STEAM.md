@@ -1,23 +1,21 @@
 # Заливка в Steam
 
-1. Собрать: `build_exe.bat`. Результат: папка `dist\PlayBoosted` (exe, папка `lib`, тексты лицензий, `installscript.vdf`).
-2. В Steamworks: App Admin, SteamPipe, Depots. ContentRoot указывает на `dist\PlayBoosted`.
-3. В скрипте депо отметить установочный скрипт:
+В архиве `PlayBoosted-<версия>-Steam.zip`: `content` (сама программа) и `scripts\app_build.vdf`.
+Архив собирается из `PlayBoosted-Windows-portable.zip` ветки `windows-build`. Установщик Inno в Steam не нужен.
 
-```
-"DepotBuildConfig"
-{
-	"DepotID" "<ID депо>"
-	"ContentRoot" "..\dist\PlayBoosted\"
-	"FileMapping" { "LocalPath" "*" "DepotPath" "." "recursive" "1" }
-	"InstallScript" "installscript.vdf"
-}
-```
+1. Скачать Steamworks SDK. Папки `content` и `scripts` из архива положить в `sdk\tools\ContentBuilder`, с заменой.
+2. В `scripts\app_build.vdf` вписать номера вместо `APP_ID` и `DEPOT_ID`.
+3. Из папки `ContentBuilder` выполнить:
+   `builder\steamcmd.exe +login <логин> +run_app_build ..\scripts\app_build.vdf +quit`
+4. В Steamworks: SteamPipe, Builds, поставить сборку в ветку default.
+5. Installation, General: launch option `PlayBoosted.exe`, без аргументов, Windows, 64-bit.
+6. EULA вставить в раздел Installation, EULA.
 
-4. Launch option: `PlayBoosted.exe`, без аргументов, ОС Windows 64-bit.
-5. `installscript.vdf` при удалении из Steam запускает `PlayBoosted.exe --cleanup`: снимает автозапуск и задачу
-   планировщика, возвращает обычный режим питания и 100% процессора, сбрасывает разгон. Настройки в `%APPDATA%\PlayBoosted` остаются.
-6. Установщик Inno (`build_installer.bat`) нужен только для распространения вне Steam.
+При удалении из Steam `installscript.vdf` запускает `PlayBoosted.exe --cleanup`: закрывает программу, снимает
+автозапуск, задачу планировщика и разгон, возвращает прежнее питание. Настройки в `%APPDATA%\PlayBoosted` остаются.
 
-Проверить перед подачей на ревью: чистая Windows 10 и 11, ноутбук без NVIDIA, запуск из клиента Steam, удаление из Steam
-(записи автозапуска должны исчезнуть).
+Сказать на странице магазина: для разгона и FPS Windows спрашивает права администратора (в Steam при каждом запуске с
+разгоном); разгон работает не на всех видеокартах.
+
+Проверить перед подачей: чистые Windows 10 и 11, ноутбук без NVIDIA, запуск, обновление и удаление через клиент Steam.
+До подачи заполнить автора и контакт в `legal/EULA.txt` и `legal/PRIVACY.txt`.

@@ -1,0 +1,5 @@
+#!/bin/sh
+# PlayBoosted setup helper. Started through pkexec, asks for the administrator password; accepts only:
+#   amd-od-enable 1    Radeon: allow overclocking (amdgpu.ppfeaturemask overdrive bit), needs reboot
+#   fan-enable 1       ThinkPad: allow fan control (thinkpad_acpi fan_control=1)
+exec /opt/playboosted/PlayBoosted --root-setup "$@"

@@ -33,6 +33,7 @@ SYSTEM_DIRS_LINUX = ("/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/libexec
 
 GRACE_SEC = 4.0          # короткие провалы нагрузки не сбрасывают таймер "горячего" процесса
 RETRY_APPLY_SEC = 10.0   # пауза между повторами, если питание не удалось переключить
+OC_DROP_SEC = 600.0      # разгон слетел второй раз за это время: перестаём его возвращать
 OC_COOL_C = 75           # после перегрева разгон возвращается, только когда видеокарта остыла до этой
 BLIND_SEC = 30.0         # столько ждём пропавшую температуру, потом снимаем разгон и тихий кулер
 AFTER_GAME_SEC = 6.0     # игра закрыта: ждём столько, вдруг её перезапускает лаунчер, потом всё сбрасываем
@@ -40,6 +41,14 @@ SETTLE_SEC = 15.0        # после смены сети/батареи сис�
 
 MODE_OVERLAY = {MODE_SAVER: OVERLAY_EFFICIENCY, MODE_BALANCED: OVERLAY_BALANCED, MODE_MAX: OVERLAY_PERFORMANCE}
 OVERLAY_MODE = {v: k for k, v in MODE_OVERLAY.items()}
+
+
+def default_profile(s) -> Profile:
+    """Питание, каким оно было до запуска программы (не запомнено: сбалансированный и 100%)."""
+    if not s.orig_saved:
+        return Profile("default", OVERLAY_BALANCED, 100, 100)
+    return Profile("default", s.orig_overlay if s.orig_overlay in OVERLAY_MODE else OVERLAY_BALANCED,
+                   s.orig_cpu_ac, s.orig_cpu_dc)
 
 
 @dataclass
@@ -113,6 +122,8 @@ class Engine:
         self._fan_blind_at: float | None = None
         self._pause_retry_at = 0.0
         self._oc_read = False
+        self._oc_seen = False                     # драйвер показал наше смещение (часть драйверов всегда отвечает 0)
+        self._oc_drop_at = -1e9                   # когда драйвер в прошлый раз сам снял наш разгон
         self._closed_at: float | None = None      # когда закрылась последняя игра (None: сбрасывать нечего)
         self.low_battery_events: deque[int] = deque()   # окну: показать большое предупреждение, внутри процент заряда
         self._battery_warned = False
@@ -136,7 +147,7 @@ class Engine:
     # ------------------------------------------------------------ профили
     def profile_for(self, mode: str) -> Profile:
         if mode == "default":
-            return Profile("default", OVERLAY_BALANCED, 100, 100)
+            return default_profile(self.store.settings)
         s = self.store.settings
         return Profile(mode, MODE_OVERLAY[mode], s.cpu_ac, s.cpu_dc)
 
@@ -164,6 +175,22 @@ class Engine:
                 self.store.settings.clock_dirty = False
                 self._save()
             self._log(tr("Мониторинг запущен. GPU: {gpu}", gpu=self.gpu.status))
+
+    def _remember_power(self) -> None:
+        """Запоминаем питание до первого своего переключения. Если прошлый запуск не вернул его (сбой, выключение
+        компьютера), в системе сейчас стоит наше, и запомненное раньше не трогаем."""
+        s = self.store.settings
+        if s.orig_saved:
+            return
+        try:
+            limits = self.power.cpu_limits() or (100, 100)
+            s.orig_overlay = self.power.current_overlay() or ""
+            s.orig_cpu_ac, s.orig_cpu_dc = limits
+        except Exception:  # noqa: BLE001
+            log.exception("не удалось прочитать питание")
+            return
+        s.orig_saved = True
+        self._save()
 
     def _save(self) -> None:
         """Настройки на диск. Сбой записи (диск полон, файл занят) не должен мешать управлять железом."""
@@ -469,6 +496,8 @@ class Engine:
             return True
         self._choose(mode)
         self.applied = mode                       # он уже стоит, переключать нечего
+        self.store.settings.orig_overlay = cur    # человек выбрал его в системе: при выходе оставим
+        self._save()
         self._save_state()
         self._log(tr("Режим питания поменяли в системе: {mode}", mode=self.MODE_NAMES()[mode]))
         return False
@@ -479,6 +508,7 @@ class Engine:
                 MODE_MAX: tr("Максимальная производительность")}
 
     def _apply(self, mode: str, now: float | None = None) -> bool:
+        self._remember_power()
         prof = self.profile_for(mode)
         ok, msg = self.power.apply(prof)
         now = self.clock() if now is None else now
@@ -530,8 +560,10 @@ class Engine:
                     self.store.settings.fan_dirty = False
                     self._save()
             if self.store.settings.restore_on_exit and self.applied is not None and not session_ending():
-                self._apply("default")
-                self._log(tr("Выход: возвращён обычный режим питания"))
+                if self._apply("default"):
+                    self.store.settings.orig_saved = False       # вернули: при следующем запуске запомним заново
+                    self._save()
+                self._log(tr("Выход: возвращён прежний режим питания"))
             self.tracked.clear()
             self._save_state()
 
@@ -540,7 +572,7 @@ class Engine:
         """Разгон работает только в максимальном режиме (поворот крутилки сам его включает). В умном режиме для
         запущенной игры ставится запомненный для неё уровень (не выше того, что она выдержала)."""
         s = self.store.settings
-        if self.oc_error == "notemp" or (s.smart and (self.bat_low or self.oc_error == "hot")):
+        if self.oc_error in ("notemp", "dropped") or (s.smart and (self.bat_low or self.oc_error == "hot")):
             return 0
         if self.desired_mode() != MODE_MAX:
             return 0
@@ -763,6 +795,23 @@ class Engine:
                              mhz=self.oc_actual))
             self._oc_fail_at = None
             return
+        if self.oc_applied and self.oc_actual not in (0, None):
+            self._oc_seen = True
+        if self.oc_applied and self.oc_offset > 0 and self.oc_actual == 0 and self._oc_seen and not self.oc_stuck:
+            # драйвер сам снял разгон (сон, перезапуск драйвера) или его сняла другая программа
+            again = now - self._oc_drop_at < OC_DROP_SEC
+            self._oc_drop_at = now
+            self.oc_applied = self.oc_offset = 0
+            self._oc_seen = False
+            if again:                                # снимает раз за разом: не воюем
+                if self._oc_off(log_it=False):
+                    self.oc_error = "dropped"
+                    self.oc_level = 0
+                    self.store.settings.oc_level = 0
+                    self._save()
+                self._log(tr("Разгон GPU снова снят драйвером или другой программой: больше не включаю, поставьте его заново"))
+                return
+            self._log(tr("Драйвер видеокарты снял разгон (сон или перезапуск драйвера): включаю заново"))
         if want == self.oc_applied and not self.oc_stuck:
             return
         if self._oc_fail_at is not None and now - self._oc_fail_at < RETRY_APPLY_SEC * 3:
@@ -783,6 +832,7 @@ class Engine:
         code, off = self.oc.apply(pct)
         if code == gpuoc.OK:
             self.oc_applied, self.oc_offset, self.oc_error, self._oc_fail_at = want, off, "", None
+            self._oc_seen = False
             self.oc_stuck = False
             self._log(tr("Разгон GPU: {name} +{pct}% (+{mhz} МГц)", name=gpuoc.LEVEL_NAMES[want], pct=pct, mhz=off))
         else:
@@ -1021,7 +1071,11 @@ class Engine:
                 self.tick()
             except Exception:  # noqa: BLE001
                 log.exception("tick failed")
-            stop.wait(self.store.settings.poll_interval)
+            try:
+                pause = max(0.5, float(self.store.settings.poll_interval))
+            except (TypeError, ValueError):       # поток движка не должен останавливаться: на нём защита от перегрева
+                pause = 2.0
+            stop.wait(pause)
         # shutdown вызывает владелец
 
 

@@ -14,9 +14,13 @@ Python                                PSF-2.0       https://docs.python.org/3/li
 PyInstaller bootloader                GPL-2.0 with bootloader exception  https://pyinstaller.org/en/stable/license.html
 Inter font                            SIL OFL 1.1   https://github.com/rsms/inter   (lib/gameboost/ui/fonts/Inter-LICENSE.txt)
     Copyright (c) 2016 The Inter Project Authors
-PresentMon (если положен рядом / if bundled)   MIT   https://github.com/GameTechDev/PresentMon
+PresentMon (Windows)                  MIT           https://github.com/GameTechDev/PresentMon
     Copyright (C) Intel Corporation
 
-Полные тексты лицензий: по ссылкам выше; тексты LGPL-3.0 и GPL-3.0 приложить к поставке файлами LGPL-3.0.txt и GPL-3.0.txt
-(https://www.gnu.org/licenses/lgpl-3.0.txt, https://www.gnu.org/licenses/gpl-3.0.txt).
+OpenSSL                               Apache-2.0    https://github.com/openssl/openssl
+Mesa (opengl32sw.dll, Windows)        MIT           https://www.mesa3d.org
+Linux: системные библиотеки рядом с программой (GLib, GTK, X11 и другие) взяты из Ubuntu без изменений, лицензии и
+исходники: https://packages.ubuntu.com / unmodified Ubuntu system libraries, licences and sources at that address.
+
+Полные тексты лицензий лежат в папке licenses. / Full licence texts are in the licenses folder.
 Все товарные знаки (Steam, NVIDIA, AMD, Intel, Windows и другие) принадлежат их владельцам.

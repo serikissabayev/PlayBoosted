@@ -52,8 +52,32 @@ jobs:
           if ($alive) { Stop-Process -Id $p.Id -Force }
           if (Test-Path $log) { Get-Content $log -Encoding utf8 -Tail 60 }
           if (-not $alive) { throw "PlayBoosted.exe exited early with code $($p.ExitCode)" }
+          if (-not (Test-Path dist\PlayBoosted\licenses\LGPL-3.0.txt)) { throw "no licence texts" }
+          $sig = Get-AuthenticodeSignature (Get-Item dist\PlayBoosted\PresentMon*.exe)
+          "PresentMon signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "PresentMon signature is not valid" }
           if ((Test-Path $log) -and (Select-String -Path $log -Pattern "Traceback|CRITICAL" -Quiet)) { throw "errors in log" }
           Get-ChildItem dist\PlayBoosted -Filter *.exe | Format-Table Name, Length
+
+      - name: Hostile environment, leftover lock, broken settings
+        shell: pwsh
+        run: |
+          $d = "$env:APPDATA\PlayBoosted"; $log = "$d\gameboost.log"
+          Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory $d, evil | Out-Null
+          Set-Content "$d\gameboost.lock" "" -NoNewline
+          Set-Content "$d\settings.json" '{"poll_interval": "x", "oc_level": "abc", "theme": 7}'
+          $env:QT_QPA_PLATFORM_PLUGIN_PATH = "$pwd\evil"; $env:QT_QPA_PLATFORM = "minimal"
+          $env:OPENSSL_CONF = "$pwd\evil\o.cnf"; $env:PATH = "$pwd\evil;$env:PATH"
+          $p = Start-Process -FilePath "dist\PlayBoosted\PlayBoosted.exe" -ArgumentList "--dry-run" -PassThru
+          Start-Sleep -Seconds 15
+          $alive = -not $p.HasExited
+          $q = Start-Process -FilePath "dist\PlayBoosted\PlayBoosted.exe" -ArgumentList "--quit" -PassThru -Wait
+          Get-Content $log -Encoding utf8 -Tail 40
+          if (-not $alive) { throw "did not start" }
+          if ($q.ExitCode -ne 0) { throw "--quit: $($q.ExitCode)" }
+          if (-not (Select-String -Path $log -Pattern "QT_QPA_PLATFORM_PLUGIN_PATH" -Quiet)) { throw "environment was not cleaned" }
+          if (Select-String -Path $log -Pattern "Traceback|CRITICAL" -Quiet) { throw "errors in log" }
 
       - name: Installer (Inno Setup)
         shell: cmd
@@ -63,7 +87,7 @@ jobs:
 
       - name: Install, run, quit, uninstall
         shell: pwsh
-        timeout-minutes: 6
+        timeout-minutes: 12
         run: |
           $app = "$env:ProgramFiles\PlayBoosted\PlayBoosted.exe"
           $log = "$env:APPDATA\PlayBoosted\gameboost.log"
@@ -97,6 +121,33 @@ jobs:
           Start-Sleep -Seconds 8
           if (Test-Path $app) { throw "not uninstalled" }
           if (schtasks /Query /FO CSV | Select-String PlayBoosted) { throw "tasks left after uninstall" }
+          # update from 1.1.0; the power settings from before the first start must come back
+          git fetch -q --depth 1 origin windows-build-1.1.0
+          cmd /c "git show FETCH_HEAD:PlayBoosted-Setup.exe > old-setup.exe"
+          Start-Process .\old-setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $before = (Get-FileHash $app).Hash
+          $p = Start-Process $app -PassThru
+          Start-Sleep -Seconds 12
+          Start-Process .\PlayBoosted-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          if (-not $p.HasExited -or (Get-FileHash $app).Hash -eq $before) { throw "update from 1.1.0 failed" }
+          function Limit { (powercfg /q SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX | Select-String "0x[0-9a-f]{8}" | Select-Object -Last 2) -join " " }
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 91
+          powercfg /setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX 82
+          powercfg /setactive SCHEME_CURRENT
+          $was = Limit
+          $p = Start-Process $app -PassThru
+          Start-Sleep -Seconds 15
+          $during = Limit
+          $q = Start-Process $app -ArgumentList "--quit" -PassThru -Wait
+          "CPU limit before: $was | running: $during | after: $(Limit)"
+          Get-Content $log -Encoding utf8 -Tail 30
+          if ((Limit) -ne $was -or $during -eq $was) { throw "CPU limit was not restored" }
+          # removal with the app still running, the way Steam does it
+          $p = Start-Process $app -PassThru
+          Start-Sleep -Seconds 12
+          Start-Process $app -ArgumentList "--cleanup" -Wait
+          if (-not $p.HasExited) { throw "--cleanup did not close the app" }
+          if (schtasks /Query /FO CSV | Select-String PlayBoosted) { throw "tasks left after cleanup" }
           exit 0
 
       - name: Portable zip

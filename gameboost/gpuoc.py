@@ -11,6 +11,8 @@ import logging
 import os
 import sys
 
+from .safeenv import sysexe
+
 log = logging.getLogger("gameboost.oc")
 
 LEVEL_PERCENT = {0: 0, 1: 3, 2: 5, 3: 7, 4: 10}
@@ -319,7 +321,9 @@ def _load_nvml():
     if sys.platform.startswith("linux"):
         paths = ("libnvidia-ml.so.1", "libnvidia-ml.so")
     else:
-        paths = ("nvml.dll", r"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll")
+        from .safeenv import program_files, system_dir
+        paths = [os.path.join(system_dir(), "nvml.dll")] + [
+            os.path.join(d, "NVIDIA Corporation", "NVSMI", "nvml.dll") for d in program_files()]
     for path in paths:
         try:
             return ctypes.CDLL(path)
@@ -335,8 +339,8 @@ def _amd_name() -> str:
     try:
         import subprocess
         out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_VideoController).Name"],
-            capture_output=True, text=True, timeout=8, creationflags=0x08000000).stdout
+            [sysexe("powershell"), "-NoProfile", "-Command", '$env:PSModulePath="$PSHOME\\Modules";' "(Get-CimInstance Win32_VideoController).Name"],
+            capture_output=True, text=True, errors="replace", timeout=8, creationflags=0x08000000).stdout
         for line in out.splitlines():
             if "radeon" in line.lower() or line.strip().upper().startswith("AMD"):
                 return line.strip()

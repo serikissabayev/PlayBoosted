@@ -12,8 +12,17 @@ import subprocess
 import sys
 from xml.sax.saxutils import escape
 
+from .safeenv import program_files, sysexe
+
 log = logging.getLogger("gameboost.tasks")
 _NOWIN = 0x08000000
+
+
+def schtasks(*args: str, timeout: int = 20) -> subprocess.CompletedProcess:
+    """schtasks отвечает в кодировке консоли, на русской Windows это не кодировка программ: буква «Ш» в слове «ОШИБКА»
+    роняла разбор ответа. Нечитаемые буквы просто заменяем."""
+    return subprocess.run([sysexe("schtasks"), *args], capture_output=True, text=True, errors="replace",
+                          creationflags=_NOWIN if sys.platform == "win32" else 0, timeout=timeout)
 
 
 def user_id() -> str:
@@ -59,8 +68,7 @@ def create_task(name: str, xml: str, folder: str | None = None) -> bool:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(xml.encode("utf-16"))
-        r = subprocess.run(["schtasks", "/Create", "/TN", name, "/XML", path, "/F"], capture_output=True, text=True,
-                           creationflags=_NOWIN, timeout=20)
+        r = schtasks("/Create", "/TN", name, "/XML", path, "/F")
         if r.returncode != 0:
             log.warning("schtasks: %s", (r.stderr or r.stdout or "").strip())
         return r.returncode == 0
@@ -101,13 +109,7 @@ def _aces(path: str):
 
 def _program_dirs() -> list[str]:
     """Настоящие Program Files: спрашиваем Windows, а не переменные окружения (их пользователь может подменить)."""
-    import ctypes
-    out = []
-    for csidl in (0x26, 0x2A):                         # Program Files и Program Files (x86)
-        buf = ctypes.create_unicode_buffer(260)
-        if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
-            out.append(buf.value)
-    return out
+    return program_files()
 
 
 def is_protected(exe: str, roots=None, aces=None) -> bool:

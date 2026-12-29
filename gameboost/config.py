@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 APP_NAME = "PlayBoosted"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 DEFAULT_EXCLUSIONS = [
     # браузеры и веб-оболочки
@@ -180,6 +180,50 @@ class Settings:
     mouse_day: str = ""
     tasks_ver: int = 0                # задача «Автоперезапуск» пересоздана с работой от батареи
     excl_ver: int = 0                 # какие пополнения списка исключений уже добавлены
+    # питание, каким оно было до нас: возвращаем при выходе. Хранится на диске, чтобы пережить сбой и выключение
+    orig_saved: bool = False
+    orig_overlay: str = ""            # "" = система не сказала, возвращаем сбалансированный
+    orig_cpu_ac: int = 100
+    orig_cpu_dc: int = 100
+
+
+LIMITS = {"cpu_ac": (5, 100), "cpu_dc": (5, 100), "orig_cpu_ac": (5, 100), "orig_cpu_dc": (5, 100),
+          "poll_interval": (0.5, 60), "gpu_threshold": (1, 100), "gpu_hold_sec": (0, 600), "fan_level": (0, 3),
+          "oc_level": (0, 3),      # Critical не запоминаем
+          "tariff": (0, 1_000_000), "mouse_left_ms": (0, 300), "mouse_right_ms": (0, 300),
+          "mouse_middle_ms": (0, 300)}
+CHOICES = {"theme": ("light", "dark"), "backdrop": ("aurora", "acrylic", "mica", "off"), "language": ("auto", "ru", "en")}
+
+
+def clean_fields(cls, raw: dict) -> dict:
+    """Оставляет из файла только годные значения: неверный тип или бессмыслица не должны мешать запуску, вместо них
+    берётся значение по умолчанию; число за пределами прижимается к пределу."""
+    import math
+    out = {}
+    for f in fields(cls):
+        if f.name not in raw:
+            continue
+        v, kind = raw[f.name], str(f.type)
+        if kind == "bool":
+            if not isinstance(v, (bool, int)):
+                continue
+            v = bool(v)
+        elif kind in ("int", "float"):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                continue
+            v = int(v) if kind == "int" else float(v)
+            if f.name in LIMITS and cls is Settings:
+                lo, hi = LIMITS[f.name]
+                v = type(v)(max(lo, min(hi, v)))
+        elif kind == "str":
+            if not isinstance(v, str) or (cls is Settings and f.name in CHOICES and v not in CHOICES[f.name]):
+                continue
+        elif kind == "list":
+            if not isinstance(v, list):
+                continue
+            v = [x for x in v if isinstance(x, str) and x]
+        out[f.name] = v
+    return out
 
 
 @dataclass
@@ -214,29 +258,24 @@ class Store:
     def load(self) -> None:
         with self.lock:
             s = read_with_backup(self.dir / "settings.json", dict, {})
-            known = {f.name for f in fields(Settings)}
-            try:
-                self.settings = Settings(**{k: v for k, v in s.items() if k in known})
-            except TypeError:
-                self.settings = Settings()
+            self.settings = Settings(**clean_fields(Settings, s))
             if self.settings.ui_ver < 3:            # прошлые сборки сохранили mica/acrylic: один раз переводим на встроенный градиент
                 self.settings.backdrop = "aurora"
                 self.settings.ui_ver = 3
             self.settings.mode = OLD_MODES.get(self.settings.mode, self.settings.mode)
             if self.settings.mode not in MODES:
                 self.settings.mode = MODE_BALANCED
-            self.settings.oc_level = max(0, min(int(self.settings.oc_level or 0), 3))   # Critical не запоминаем
             self.games = {}
             for g in read_with_backup(self.dir / "games.json", list, []):
                 try:
-                    game = Game(**{k: v for k, v in g.items() if k in {f.name for f in fields(Game)}})
+                    game = Game(**clean_fields(Game, g))
                     self.games[game.id] = game
                 except (TypeError, AttributeError):
                     continue
             ex = read_with_backup(self.dir / "exclusions.json", list, None)
             if ex is not None:
-                self.exclusions = [str(x).lower() for x in ex]
-            self.hidden = set(read_with_backup(self.dir / "hidden.json", list, []))
+                self.exclusions = [x.lower() for x in ex if isinstance(x, str)]
+            self.hidden = {x for x in read_with_backup(self.dir / "hidden.json", list, []) if isinstance(x, str)}
             if self.settings.excl_ver < 1:          # новые программы в исключения: один раз, удалённое человеком не вернётся
                 self.settings.excl_ver = 1
                 for g in list(self.games.values()):  # лаунчеры, которые скан прошлых версий принял за игры

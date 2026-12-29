@@ -1,7 +1,7 @@
 """Полная уборка следов в системе: `PlayBoosted.exe --cleanup`.
 
 Вызывается при удалении (Steam: installscript.vdf, блок Run Process On Uninstall; установщик Inno: UninstallRun).
-Снимает автозапуск и задачу планировщика, возвращает обычный режим питания и 100% процессора,
+Снимает автозапуск и задачу планировщика, возвращает прежние режим питания и лимит процессора,
 сбрасывает разгон GPU, возвращает кулер в «Авто», удаляет запись имени приложения для уведомлений. Настройки пользователя не трогает.
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ import sys
 log = logging.getLogger("gameboost.cleanup")
 
 
-def run(power=None, oc=None, autostart=None, fan=None) -> list[str]:
+def run(power=None, oc=None, autostart=None, fan=None, store=None) -> list[str]:
     """Возвращает список выполненных шагов (для журнала и тестов). Каждый шаг независим: сбой одного не мешает остальным."""
     done: list[str] = []
     if autostart is None:
@@ -47,8 +47,14 @@ def run(power=None, oc=None, autostart=None, fan=None) -> list[str]:
     except Exception:  # noqa: BLE001
         log.exception("cleanup admin task")
     try:
-        from .power import OVERLAY_BALANCED, Profile, create_backend
-        (power or create_backend(False)).apply(Profile("default", OVERLAY_BALANCED, 100, 100))
+        from .config import Store
+        from .engine import default_profile
+        from .power import create_backend
+        st = store if store is not None else Store()
+        # программа уже вернула прежнее питание при выходе: трогаем, только если не успела
+        if st.settings.orig_saved and (power or create_backend(False)).apply(default_profile(st.settings))[0]:
+            st.settings.orig_saved = False
+            st.save()
         done.append("power")
     except Exception:  # noqa: BLE001
         log.exception("cleanup power")

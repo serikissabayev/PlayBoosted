@@ -19,7 +19,8 @@ rm -rf "$PKG"
 mkdir -p "$PKG/DEBIAN" "$PKG/opt/playboosted" "$PKG/usr/bin" "$PKG/usr/share/applications" \
          "$PKG/usr/share/icons/hicolor/256x256/apps" "$PKG/usr/share/doc/playboosted"
 cp -a dist/PlayBoosted/. "$PKG/opt/playboosted/"
-cp legal/*.txt "$PKG/usr/share/doc/playboosted/" 2>/dev/null || true
+cp -r legal/*.txt legal/licenses "$PKG/usr/share/doc/playboosted/"
+rm -f "$PKG/usr/share/doc/playboosted/licenses/"{pywin32,PresentMon,Mesa}.txt   # Windows only
 cp packaging/linux/playboosted.desktop "$PKG/usr/share/applications/playboosted.desktop"
 cp packaging/linux/playboosted.png "$PKG/usr/share/icons/hicolor/256x256/apps/playboosted.png"
 cat > "$PKG/usr/bin/playboosted" <<'LAUNCH'
@@ -30,10 +31,10 @@ exec /opt/playboosted/PlayBoosted "$@"
 LAUNCH
 # root helper: GPU overclock and CPU limit without running the whole app as root and without a password prompt
 mkdir -p "$PKG/usr/share/polkit-1/actions"
-cp packaging/linux/pb-helper "$PKG/opt/playboosted/pb-helper"
+cp packaging/linux/pb-helper packaging/linux/pb-setup "$PKG/opt/playboosted/"
 cp packaging/linux/com.playboosted.helper.policy "$PKG/usr/share/polkit-1/actions/com.playboosted.helper.policy"
 chmod 644 "$PKG/usr/share/polkit-1/actions/com.playboosted.helper.policy"
-chmod 755 "$PKG/usr/bin/playboosted" "$PKG/opt/playboosted/PlayBoosted" "$PKG/opt/playboosted/pb-helper"
+chmod 755 "$PKG/usr/bin/playboosted" "$PKG/opt/playboosted/PlayBoosted" "$PKG/opt/playboosted/pb-helper" "$PKG/opt/playboosted/pb-setup"
 SIZE=$(du -sk "$PKG" | cut -f1)
 cat > "$PKG/DEBIAN/control" <<CTRL
 Package: playboosted

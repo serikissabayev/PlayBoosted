@@ -76,6 +76,7 @@ class MainWindow(QMainWindow):
         self._hotkey.start()
         self._oc_banner = None
         self._bat_banner = None
+        QTimer.singleShot(5000, self._fps_hint)
         if sys.platform != "win32":      # запасной вариант: сочетания работают хотя бы в окне программы
             from PySide6.QtGui import QKeySequence, QShortcut
             self._scs = []
@@ -445,6 +446,7 @@ class MainWindow(QMainWindow):
         if oc["error"]:
             sub = {"admin": tr("Нужны права администратора"), "hot": tr("Разгон снят из-за перегрева"),
                    "notemp": tr("Разгон снят: видеокарта не отдаёт температуру"),
+                   "dropped": tr("Разгон снят драйвером или другой программой"),
                    "stuck": tr("Разгон НЕ снят! Перезагрузите компьютер"),
                    "locked": tr("Эта видеокарта не даёт менять частоту"),
                    "unsupported": tr("Эта видеокарта не даёт менять частоту")}.get(oc["error"], tr("Разгон не включился, см. журнал"))
@@ -527,6 +529,22 @@ class MainWindow(QMainWindow):
         self.store.settings.overlay = on
         self.store.save()
         self._update_overlay(self.ctl.engine.snapshot())
+        if on and self._fps_needs_admin():
+            self._offer_admin(fps=True)            # один раз за запуск: отказался — оверлей работает без FPS
+
+    def _fps_needs_admin(self) -> bool:
+        """FPS выключен из-за прав: счётчик кадров есть, а Windows к нему не пускает. Спрашиваем раз за запуск."""
+        from .. import fps as fpsmod
+        if getattr(self, "_fps_asked", False) or self._fps is None or not self._fps.available or fpsmod.can_trace():
+            return False
+        self._fps_asked = True
+        return True
+
+    def _fps_hint(self):
+        """Оверлей включён с прошлого раза, а прав нет (запуск из Steam): не лезем с вопросом Windows, даём кнопку."""
+        if self.store.settings.overlay and self.isVisible() and self._fps_needs_admin():
+            self.toast(tr("Для FPS в оверлее нужны права администратора"), tr("Дать права"),
+                       lambda: self._offer_admin(fps=True))
 
     def _update_overlay(self, snap: dict, force_hide: bool = False):
         """Оверлей виден в любом режиме, пока включён. FPS (PresentMon) считается, только когда идёт игра."""
@@ -599,7 +617,7 @@ class MainWindow(QMainWindow):
         if self.tray:
             self.tray.showMessage("PlayBoosted", text, QSystemTrayIcon.MessageIcon.Information, 8000)
 
-    def _offer_admin(self):
+    def _offer_admin(self, fps: bool = False):
         """Без наших вопросов: сразу просим права у системы. На Windows это один раз, дальше программа сама
         запускается с правами (задача планировщика); на Linux из пакета .deb права вообще не нужны."""
         from .elevate import relaunch_as_admin
@@ -609,7 +627,8 @@ class MainWindow(QMainWindow):
             else:                                # Linux без пакета: ждём пароля, новая копия сама закроет эту
                 self.toast(tr("Подтвердите в окне системы: это нужно для разгона и кулера"))
         else:
-            self.toast(tr("Без прав администратора разгон и кулер не работают"))
+            self.toast(tr("Без прав администратора FPS не считается, остальное в оверлее работает") if fps else
+                       tr("Без прав администратора разгон и кулер не работают"))
 
     # ------------------------------------------------------------ уведомления и вопросы
     def toast(self, text: str, action: str = "", on_action=None):

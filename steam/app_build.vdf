@@ -1,0 +1,21 @@
+"AppBuild"
+{
+	// APP_ID и DEPOT_ID выдаёт Steamworks после оплаты продукта. Обычно депо = номер приложения + 1
+	"AppID" "APP_ID"
+	"Desc" "PlayBoosted 1.2.0"
+	"ContentRoot" "..\content\"
+	"BuildOutput" "..\output\"
+	"Depots"
+	{
+		"DEPOT_ID"
+		{
+			"FileMapping"
+			{
+				"LocalPath" "*"
+				"DepotPath" "."
+				"Recursive" "1"
+			}
+			"InstallScript" "installscript.vdf"
+		}
+	}
+}

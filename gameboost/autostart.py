@@ -174,13 +174,11 @@ def set_watchdog(enabled: bool) -> bool:
         return _set_linux_watchdog(enabled)
     if sys.platform != "win32":
         return False
-    flags = 0x08000000
+    from . import wintasks
     try:
         for old in (LEGACY_TASK, OLD_SHARED_TASK):
-            subprocess.run(["schtasks", "/Delete", "/TN", old, "/F"], capture_output=True, text=True, creationflags=flags,
-                           timeout=20)
+            wintasks.schtasks("/Delete", "/TN", old, "/F")
         if enabled:
-            from . import wintasks
             cmd = launch_command()                # от имени человека, в его сеансе (никогда в служебной сессии 0)
             protected = wintasks.frozen_protected()
             from .ui.elevate import is_admin
@@ -188,8 +186,7 @@ def set_watchdog(enabled: bool) -> bool:
                 TASK, wintasks.task_xml(cmd[0], subprocess.list2cmdline(cmd[1:]), wintasks.user_id(), every_min=5),
                 os.path.dirname(sys.executable) if protected and is_admin() else None)
         else:
-            subprocess.run(["schtasks", "/Delete", "/TN", TASK, "/F"], capture_output=True, text=True,
-                           creationflags=flags, timeout=20)
+            wintasks.schtasks("/Delete", "/TN", TASK, "/F")
             return True  # если задачи не было, это тоже нормально
     except Exception as e:  # noqa: BLE001
         log.warning("watchdog: %s", e)

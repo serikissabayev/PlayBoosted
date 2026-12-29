@@ -58,7 +58,6 @@ def task_xml_user(xml: str) -> str:
     import re
     m = re.search(r"<UserId>(.*?)</UserId>", xml, re.S)
     return m.group(1).strip().lower() if m else ""
-_NOWIN = 0x08000000
 
 
 def _exe_and_args() -> tuple[str, list[str]]:
@@ -85,10 +84,9 @@ def protected() -> bool:
 
 
 def _task_query() -> str:
-    import subprocess
+    from ..wintasks import schtasks
     try:
-        r = subprocess.run(["schtasks", "/Query", "/TN", ADMIN_TASK, "/XML"], capture_output=True, text=True,
-                           creationflags=_NOWIN, timeout=10)
+        r = schtasks("/Query", "/TN", ADMIN_TASK, "/XML", timeout=10)
         return r.stdout if r.returncode == 0 else ""
     except Exception:  # noqa: BLE001
         return ""
@@ -122,8 +120,7 @@ def ensure_admin_task() -> bool:
     import subprocess
     exe, extra = _exe_and_args()
     try:                                        # старая общая задача мешала второму пользователю: убираем
-        subprocess.run(["schtasks", "/Delete", "/TN", LEGACY_ADMIN_TASK, "/F"], capture_output=True, text=True,
-                       creationflags=_NOWIN, timeout=10)
+        wintasks.schtasks("/Delete", "/TN", LEGACY_ADMIN_TASK, "/F", timeout=10)
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -136,15 +133,14 @@ def ensure_admin_task() -> bool:
 def run_admin_task(minimized: bool = False) -> bool:
     if sys.platform != "win32":
         return False
-    import subprocess
+    from ..wintasks import schtasks
     try:
         from ..config import data_dir
         (data_dir() / "elevate_minimized.flag").write_text("1" if minimized else "0", encoding="utf-8")
     except Exception:  # noqa: BLE001
         pass
     try:
-        r = subprocess.run(["schtasks", "/Run", "/TN", ADMIN_TASK], capture_output=True, text=True,
-                           creationflags=_NOWIN, timeout=10)
+        r = schtasks("/Run", "/TN", ADMIN_TASK, timeout=10)
         return r.returncode == 0
     except Exception:  # noqa: BLE001
         return False
@@ -165,11 +161,10 @@ def take_minimized_flag() -> bool:
 def delete_admin_task() -> None:
     if sys.platform != "win32":
         return
-    import subprocess
+    from ..wintasks import schtasks
     for name in (ADMIN_TASK, LEGACY_ADMIN_TASK):
         try:
-            subprocess.run(["schtasks", "/Delete", "/TN", name, "/F"], capture_output=True, text=True,
-                           creationflags=_NOWIN, timeout=10)
+            schtasks("/Delete", "/TN", name, "/F", timeout=10)
         except Exception:  # noqa: BLE001
             pass
 

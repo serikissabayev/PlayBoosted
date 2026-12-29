@@ -147,7 +147,7 @@ class HomePage(QWidget):
         self.overlay_cb = QCheckBox(tr("Оверлей (FPS, частоты, температуры)") + "   Ctrl+Shift+0")
         self.overlay_cb.setToolTip(tr("Полоса поверх экрана сверху: FPS, частота ядра и памяти GPU, температуры, текущий разгон. "
                                       "Работает в любом режиме. Включить или выключить: Ctrl+Shift+0, даже из игры. "
-                                      "В игру ничего не внедряется. Для FPS нужен PresentMon.exe рядом с программой"))
+                                      "В игру ничего не внедряется. Для FPS Windows спросит права администратора"))
         self.overlay_cb.toggled.connect(self.overlay_toggled)
         seg.addWidget(self.overlay_cb, 0, Qt.AlignmentFlag.AlignRight)
         seg_box = QWidget()                       # фиксированная высота: при узком окне крутилка не наезжает на кнопки
@@ -316,6 +316,8 @@ class HomePage(QWidget):
             txt = tr("Разгон снят из-за перегрева")
         elif oc["error"] == "notemp":
             txt = tr("Разгон снят: видеокарта не отдаёт температуру")
+        elif oc["error"] == "dropped":
+            txt = tr("Разгон снят драйвером или другой программой")
         elif oc["error"] in ("locked", "unsupported"):
             txt = tr("Эта видеокарта не даёт менять частоту")
         elif oc["error"]:

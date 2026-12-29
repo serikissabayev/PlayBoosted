@@ -33,6 +33,10 @@ def restore_child_env(env=None, frozen=None, platform=None) -> None:
 
 restore_child_env()
 
+from gameboost import safeenv  # noqa: E402
+
+REMOVED_ENV = safeenv.clean()          # до загрузки Qt: чужие папки с библиотеками не подсунуть
+
 from gameboost.config import Store, data_dir  # noqa: E402
 from gameboost.engine import Engine  # noqa: E402
 from gameboost.gpu import create_monitor  # noqa: E402
@@ -136,14 +140,54 @@ def selftest(args) -> int:
     return 0
 
 
-def quit_running(timeout: float = 15.0) -> int:
-    """Просит запущенную копию выйти штатно (снять разгон, вернуть кулер и питание) и ждёт. 0 = закрыта, 1 = не вышла."""
-    from PySide6.QtCore import QCoreApplication, QLockFile
-    from PySide6.QtNetwork import QLocalSocket
-    _app = QCoreApplication.instance() or QCoreApplication([])
-    lock = QLockFile(str(data_dir() / "gameboost.lock"))
+def _lock_owner_alive(path, wait: float) -> bool:
+    """Жива ли копия, оставившая файл блокировки. Qt сам не разбирается с пустым файлом (внезапно пропало питание) и с
+    файлом под прежним именем компьютера: такая блокировка навсегда мешала запуску."""
+    import psutil
+    end = time.monotonic() + wait
+    while True:
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True                      # файл держит другая программа
+        if len(lines) >= 2 and lines[0].strip().isdigit():
+            try:
+                name = os.path.splitext(psutil.Process(int(lines[0])).name())[0].lower()
+            except psutil.NoSuchProcess:
+                return False
+            except (psutil.Error, OSError, OverflowError):
+                return True
+            return name.startswith(("playboosted", "python"))
+        if time.monotonic() >= end:          # файл так и пуст: его никто не дописывает
+            return False
+        time.sleep(0.1)
+
+
+def take_lock(path=None, wait: float = 1.5):
+    """Один экземпляр на пользователя: (блокировка, удалось ли её взять)."""
+    from pathlib import Path
+    from PySide6.QtCore import QLockFile
+    path = Path(path) if path else data_dir() / "gameboost.lock"
+    lock = QLockFile(str(path))
     lock.setStaleLockTime(0)
     if lock.tryLock(100):
+        return lock, True
+    if not _lock_owner_alive(path, wait):
+        logging.getLogger("gameboost").warning("Блокировка осталась от прошлого запуска: убираю")
+        lock.removeStaleLockFile()
+        return lock, lock.tryLock(100)
+    return lock, False
+
+
+def quit_running(timeout: float = 15.0) -> int:
+    """Просит запущенную копию выйти штатно (снять разгон, вернуть кулер и питание) и ждёт. 0 = закрыта, 1 = не вышла."""
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtNetwork import QLocalSocket
+    _app = QCoreApplication.instance() or QCoreApplication([])
+    lock, got = take_lock()
+    if got:
         lock.unlock()
         return 0
     sock = QLocalSocket()
@@ -190,7 +234,7 @@ def _give_back_files() -> None:
         st = os.stat(d)
         for f in d.rglob("*"):
             try:
-                os.chown(f, st.st_uid, st.st_gid)
+                os.chown(f, st.st_uid, st.st_gid, follow_symlinks=False)   # по ссылке можно было отдать чужой файл
             except OSError:
                 pass
     except OSError:
@@ -198,9 +242,9 @@ def _give_back_files() -> None:
 
 
 def _main() -> int:
-    if len(sys.argv) > 1 and sys.argv[1] == "--root-helper":     # служебный запуск от root, без окна и без настроек
+    if len(sys.argv) > 1 and sys.argv[1] in ("--root-helper", "--root-setup"):   # от root, без окна и без настроек
         from gameboost import roothelper
-        return roothelper.main(sys.argv[2:])
+        return roothelper.main(sys.argv[2:], setup=sys.argv[1] == "--root-setup")
     ap = argparse.ArgumentParser()
     ap.add_argument("--minimized", action="store_true", help="запуск сразу в трей")
     ap.add_argument("--dry-run", action="store_true", help="не менять питание, только имитация")
@@ -214,11 +258,17 @@ def _main() -> int:
     args = ap.parse_args()
     setup_logging()
     log = logging.getLogger("gameboost")
+    if REMOVED_ENV:
+        log.info("Окружение: убраны переменные %s", ", ".join(REMOVED_ENV))
 
     if args.selftest:
         return selftest(args)
     if args.cleanup:
         from gameboost import cleanup
+        try:                                 # удаление из Steam: программа может ещё работать в трее
+            quit_running()
+        except Exception:  # noqa: BLE001
+            log.exception("cleanup quit")
         log.info("cleanup: %s", cleanup.run())
         return 0
 
@@ -233,7 +283,6 @@ def _main() -> int:
         return quit_running()
     if args.elevated:
         time.sleep(1.0)
-    from PySide6.QtCore import QLockFile
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
 
@@ -254,9 +303,7 @@ def _main() -> int:
         return 0
 
     # один экземпляр: второй запуск лишь показывает окно первого
-    lock = QLockFile(str(data_dir() / "gameboost.lock"))
-    lock.setStaleLockTime(0)
-    got = lock.tryLock(100)
+    lock, got = take_lock()
     if not got and args.elevated:        # просим старую копию выйти и ждём освобождения блокировки до 20 с
         sock = QLocalSocket()
         sock.connectToServer(SOCKET_NAME)

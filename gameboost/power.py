@@ -17,12 +17,16 @@ from dataclasses import dataclass
 
 from . import linux
 from .i18n import tr
+from .safeenv import sysexe
 
 log = logging.getLogger("gameboost.power")
 
 OVERLAY_EFFICIENCY = "961cc777-2547-4f9d-8174-7d86181b8a7a"   # Best Power Efficiency
 OVERLAY_BALANCED = "00000000-0000-0000-0000-000000000000"     # Balanced
 OVERLAY_PERFORMANCE = "ded574b5-45a0-4f42-8737-46345c09c238"  # Best Performance
+
+SUB_PROCESSOR = "54533251-82be-4824-96c1-47b60b740d00"
+PROCTHROTTLEMAX = "bc5038f7-23e0-4960-96da-33abaf5935ec"
 
 OVERLAY_NAMES = {
     OVERLAY_EFFICIENCY: "Best Power Efficiency",
@@ -50,6 +54,10 @@ class PowerBackend:
         raise NotImplementedError
 
     def current_overlay(self) -> str | None:
+        return None
+
+    def cpu_limits(self) -> tuple[int, int] | None:
+        """Какой лимит процессора стоит в системе: (от сети, от батареи), %. None, если не узнать."""
         return None
 
     def diagnostics(self) -> str:
@@ -115,7 +123,7 @@ def _run(args: list[str], timeout: int = 20) -> subprocess.CompletedProcess:
     if session_ending():
         return subprocess.CompletedProcess(args, 1, "", "session ending")
     flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
-    return subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+    return subprocess.run([sysexe(args[0]), *args[1:]], capture_output=True, text=True, timeout=timeout,
                           creationflags=flags, errors="replace")
 
 
@@ -158,6 +166,28 @@ class WindowsPower(PowerBackend):
             return None
 
     # --- лимит процессора ---
+    def cpu_limits(self):
+        """Читаем через функции Windows: вывод powercfg переведён на язык системы."""
+        try:
+            fns = self._powrprof.PowerGetActiveScheme, self._powrprof.PowerReadACValueIndex, \
+                self._powrprof.PowerReadDCValueIndex
+            scheme = ctypes.POINTER(_GUID)()
+            if fns[0](None, ctypes.byref(scheme)) != 0:
+                return None
+            sub, item = _GUID.from_str(SUB_PROCESSOR), _GUID.from_str(PROCTHROTTLEMAX)
+            out = []
+            for fn in fns[1:]:
+                v = ctypes.c_uint32(0)
+                if fn(None, scheme, ctypes.byref(sub), ctypes.byref(item), ctypes.byref(v)) != 0:
+                    return None
+                out.append(max(5, min(100, int(v.value))))
+            free = ctypes.WinDLL("kernel32").LocalFree
+            free.argtypes = [ctypes.c_void_p]
+            free(ctypes.cast(scheme, ctypes.c_void_p))
+            return out[0], out[1]
+        except Exception:  # noqa: BLE001
+            return None
+
     def _set_cpu_max(self, ac: int, dc: int) -> tuple[bool, str]:
         ac = max(5, min(100, int(ac)))
         dc = max(5, min(100, int(dc)))
@@ -236,6 +266,20 @@ class LinuxPower(PowerBackend):
             if r.returncode == 0:
                 return self.REVERSE.get(r.stdout.strip())
         return None
+
+    def cpu_limits(self):
+        v = linux.read_num(os.path.join(self.sysfs, "intel_pstate", "max_perf_pct"))
+        if v is None:
+            for c in self._cpus():
+                cur = linux.read_num(os.path.join(c, "cpufreq", "scaling_max_freq"))
+                top = linux.read_num(os.path.join(c, "cpufreq", "cpuinfo_max_freq"))
+                if cur and top:
+                    v = cur * 100 / top
+                    break
+        if v is None:
+            return None
+        pct = max(5, min(100, round(v)))
+        return pct, pct                      # в Linux лимит один на сеть и батарею
 
     # --- лимит процессора
     def _cpus(self) -> list[str]:

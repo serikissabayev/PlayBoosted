@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -24,7 +23,7 @@ def find_presentmon() -> str | None:
                     return os.path.join(d, f)
         except OSError:
             pass
-    return shutil.which("PresentMon") or shutil.which("PresentMon.exe")
+    return None                                   # в PATH не ищем: там мог бы лежать чужой файл с таким именем
 
 
 def parse_header(line: str) -> dict[str, int]:
@@ -53,15 +52,33 @@ def fps_from_times(times: list[float]) -> float | None:
     return 1000.0 * len(times) / total if total > 0 else None
 
 
+def can_trace() -> bool:
+    """Пустит ли Windows к счётчику кадров: нужны права администратора или группа «Пользователи журналов
+    производительности» (Performance Log Users)."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            return True
+        import win32security
+        sid = win32security.ConvertStringSidToSid("S-1-5-32-559")
+        return bool(win32security.CheckTokenMembership(None, sid))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class FpsMeter:
-    """Следит за кадрами одного процесса. start(pid) / stop(); fps — среднее за последние ~1 с."""
+    """Следит за кадрами одного процесса. start(pid) / stop(); current() — среднее за последнюю ~1 с.
+    PresentMon запускается и читается в своём потоке: окно его не ждёт. У каждого запуска свой список кадров."""
+    ARGS = (("--process_id", "{pid}", "--output_stdout", "--stop_existing_session", "--no_console_stats",
+             "--terminate_on_proc_exit"),
+            ("-process_id", "{pid}", "-output_stdout", "-stop_existing_session", "-no_top"))
 
     def __init__(self):
         self.exe = find_presentmon()
-        self.fps: float | None = None
-        self._proc: subprocess.Popen | None = None
         self._pid: int | None = None
-        self._frames: deque = deque()          # (время, мс кадра)
+        self._run: dict | None = None
 
     @property
     def available(self) -> bool:
@@ -72,32 +89,41 @@ class FpsMeter:
             return
         self.stop()
         self._pid = pid
-        for args in (["--process_id", str(pid), "--output_stdout", "--stop_existing_session", "--no_console_stats"],
-                     ["-process_id", str(pid), "-output_stdout", "-stop_existing_session", "-no_top"]):
-            try:
-                self._proc = subprocess.Popen([self.exe] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                              text=True, creationflags=NO_WINDOW)
-                threading.Thread(target=self._read, args=(self._proc,), daemon=True, name="presentmon").start()
-                time.sleep(0.4)
-                if self._proc.poll() is None:
-                    return                       # ключи этой версии подошли
-            except Exception:  # noqa: BLE001
-                log.exception("PresentMon")
-        self._proc = None
+        run = self._run = {"stop": False, "proc": None, "fps": None, "at": 0.0, "lock": threading.Lock()}
+        threading.Thread(target=self._work, args=(run, pid), daemon=True, name="presentmon").start()
 
     def stop(self) -> None:
-        p, self._proc, self._pid = self._proc, None, None
-        self.fps = None
-        self._frames.clear()
-        if p and p.poll() is None:
+        run, self._run, self._pid = self._run, None, None
+        if run is None:
+            return
+        with run["lock"]:
+            run["stop"] = True
+            p = run["proc"]
+        if p is not None and p.poll() is None:
             try:
                 p.terminate()
             except Exception:  # noqa: BLE001
                 pass
 
-    def _read(self, proc) -> None:
+    def _work(self, run: dict, pid: int) -> None:
+        for args in self.ARGS:                    # ключи новой версии, потом старой
+            try:
+                with run["lock"]:
+                    if run["stop"]:
+                        return
+                    run["proc"] = subprocess.Popen(
+                        [self.exe] + [a.format(pid=pid) for a in args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        stdin=subprocess.DEVNULL, text=True, errors="replace", creationflags=NO_WINDOW if sys.platform == "win32" else 0)
+                if self._read(run, run["proc"].stdout):
+                    return                        # данные шли: ключи подошли, процесс закончился сам
+            except Exception:  # noqa: BLE001
+                log.exception("PresentMon")
+
+    @staticmethod
+    def _read(run: dict, lines) -> bool:
         cols: dict[str, int] = {}
-        for line in proc.stdout:                  # type: ignore[union-attr]
+        frames: deque = deque()                   # (время, мс кадра)
+        for line in lines:
             if not cols:
                 if "Application" in line or "ProcessName" in line:
                     cols = parse_header(line)
@@ -105,12 +131,14 @@ class FpsMeter:
             ms = frame_ms(cols, line)
             if ms is not None:
                 now = time.monotonic()
-                self._frames.append((now, ms))
-                while self._frames and now - self._frames[0][0] > 1.0:
-                    self._frames.popleft()
-                self.fps = fps_from_times([m for _, m in self._frames])
+                frames.append((now, ms))
+                while frames and now - frames[0][0] > 1.0:
+                    frames.popleft()
+                run["fps"], run["at"] = fps_from_times([m for _, m in frames]), now
+        return bool(cols)
 
     def current(self) -> float | None:
-        if self._frames and time.monotonic() - self._frames[-1][0] > 2.0:
+        run = self._run
+        if run is None or run["fps"] is None or time.monotonic() - run["at"] > 2.0:
             return None                           # кадров нет (пауза, свёрнута)
-        return self.fps
+        return run["fps"]

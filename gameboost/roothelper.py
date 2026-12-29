@@ -3,7 +3,8 @@
 Сама программа работает от обычного пользователя. Пакет .deb ставит правило polkit, которое разрешает
 активному пользователю запускать ТОЛЬКО этот помощник без пароля. Помощник принимает строго ограниченные
 аргументы (процент разгона из фиксированного списка, уровень кулера 0..3, лимит процессора 5..100), поэтому сделать через него
-что-то ещё нельзя. Пароль администратора больше не нужен, и окно программы не перезапускается от root.
+что-то ещё нельзя. Пароль нужен только один раз, если человек включает разгон Radeon или кулер ThinkPad: это меняет
+параметры загрузки драйвера (отдельный помощник pb-setup). Окно программы не перезапускается от root.
 """
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ import subprocess
 import sys
 
 HELPER = "/opt/playboosted/pb-helper"
+SETUP = "/opt/playboosted/pb-setup"             # меняет параметры загрузки: система спросит пароль
+SETUP_CMDS = ("amd-od-enable", "fan-enable")
 POLICY = "/usr/share/polkit-1/actions/com.playboosted.helper.policy"
 ALLOWED_OC = (0, 3, 5, 7, 10)
 TIMEOUT_S = 45
@@ -28,7 +31,7 @@ def available() -> bool:
 def call(*args: str, timeout: float = TIMEOUT_S) -> tuple[int, str]:
     """Запуск помощника. Возвращает (код выхода, первая строка вывода). 126/127 = polkit отказал."""
     try:
-        r = subprocess.run(["pkexec", HELPER, *args], capture_output=True, text=True, timeout=timeout,
+        r = subprocess.run(["pkexec", SETUP if args[0] in SETUP_CMDS else HELPER, *args], capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return 126, ""
@@ -62,7 +65,7 @@ def fan(level: int) -> str:
 
 def fan_enable() -> str:
     """ThinkPad: включить управление кулером. "ok" | "reboot" | "admin" | "failed"."""
-    rc, out = call("fan-enable", "1")
+    rc, out = call("fan-enable", "1", timeout=200)
     if rc in (126, 127):
         return "admin"
     return out if rc == 0 and out in ("ok", "reboot") else "failed"
@@ -88,14 +91,17 @@ def cpu_max(pct: int) -> bool:
 
 
 # ---------------------------------------------------------------- сторона root
-def main(argv: list[str]) -> int:
-    """Точка входа помощника: PlayBoosted --root-helper oc <0|3|5|7|10>  |  cpu-max <5..100>."""
+def main(argv: list[str], setup: bool = False) -> int:
+    """Точка входа помощника: PlayBoosted --root-helper oc <0|3|5|7|10>  |  cpu-max <5..100>.
+    setup=True (--root-setup, с паролем) принимает только параметры загрузки, обычный помощник их не принимает."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
         print("failed 0")
         return 3
     if len(argv) != 2 or not argv[1].isdigit() or len(argv[1]) > 3:
         return 2
     cmd, val = argv[0], int(argv[1])
+    if (cmd in SETUP_CMDS) != setup:
+        return 2
     if cmd == "oc":
         if val not in ALLOWED_OC:
             return 2

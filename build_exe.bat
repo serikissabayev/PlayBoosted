@@ -33,10 +33,13 @@ if errorlevel 1 goto :err
 "%VENV%\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --contents-directory lib --name PlayBoosted --icon "%~dp0icon.ico" --add-data "gameboost\ui\fonts;gameboost\ui\fonts" --add-data "gameboost\ui\app_icon.png;gameboost\ui" --add-data "gameboost\ui\assets;gameboost\ui\assets" --hidden-import win32pdh --hidden-import win32api --hidden-import pywintypes main.py
 if errorlevel 1 goto :err
 copy /y "legal\*.txt" "dist\PlayBoosted\" >nul
+xcopy /y /i /q "legal\licenses" "dist\PlayBoosted\licenses" >nul
+if errorlevel 1 goto :err
 copy /y "steam\installscript.vdf" "dist\PlayBoosted\" >nul
 if exist "tools\PresentMon*.exe" goto :havepm
 echo Downloading PresentMon for the FPS overlay...
 powershell -NoProfile -ExecutionPolicy Bypass -File "tools\get_presentmon.ps1"
+if errorlevel 1 goto :err
 :havepm
 copy /y "tools\PresentMon*.exe" "dist\PlayBoosted\" >nul 2>nul
 if not exist "dist\PlayBoosted\PresentMon*.exe" echo NOTE: tools\PresentMon.exe not found, FPS overlay will show a dash. See tools\README.txt

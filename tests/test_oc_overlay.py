@@ -209,8 +209,11 @@ def test_oc_removed_on_overheat(tmp_path):
     assert eng.snapshot()["oc"]["applied"] == 1
 
 
-def test_cleanup_runs_every_step():
+def test_cleanup_runs_every_step(tmp_path):
     from gameboost import cleanup
+    from gameboost.config import Store
+    store = Store(tmp_path)
+    store.settings.orig_saved, store.settings.orig_cpu_ac = True, 90       # программа не успела вернуть питание сама
     from gameboost.power import DryRunPower
 
     class Auto:
@@ -229,10 +232,10 @@ def test_cleanup_runs_every_step():
             self.calls.append(level)
             return "ok"
     fan = Fan()
-    done = cleanup.run(power=power, oc=oc, autostart=auto, fan=fan)
+    done = cleanup.run(power=power, oc=oc, autostart=auto, fan=fan, store=store)
     assert auto.calls == [("auto", False)] and "watchdog" not in done
     assert fan.calls == [0] and "fan" in done
-    assert oc.calls == ["reset"] and power.history[-1].name == "default" and power.history[-1].cpu_ac == 100
+    assert oc.calls == ["reset"] and power.history[-1].name == "default" and power.history[-1].cpu_ac == 90
 
 
 def test_windows_admin_task_matches_this_copy(monkeypatch, tmp_path):
@@ -269,7 +272,7 @@ def test_windows_admin_task_matches_this_copy(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "run", run)
     assert elevate.ensure_admin_task() is True
     create = made[-1]
-    assert create[:3] == ["schtasks", "/Create", "/TN"] and create[3].startswith("PlayBoostedAdmin-")
+    assert "schtasks" in create[0] and create[1:3] == ["/Create", "/TN"] and create[3].startswith("PlayBoostedAdmin-")
     x = xmls[0]
     assert "HighestAvailable" in x and "InteractiveToken" in x and "<Arguments>--elevated</Arguments>" in x
     assert "<DisallowStartIfOnBatteries>false" in x and "<StopIfGoingOnBatteries>false" in x and "PT0S" in x
